@@ -292,9 +292,11 @@ struct Rig {
                 turn = aim(side > 0 ? "hand_l" : "hand_r", {side * (seat || talking ? -.25f : .07f), lift,
                                                             reach || seat || talking ? 1.f : .22f});
             } else if ((name == "thigh_l" || name == "thigh_r") && seat)
-                turn = aim(side > 0 ? "calf_l" : "calf_r", {side * .13f, -.13f, 1});
+                turn = aim(side > 0 ? "calf_l" : "calf_r", {side * .13f, .20f, 1});
             else if ((name == "calf_l" || name == "calf_r") && seat)
                 turn = aim(side > 0 ? "foot_l" : "foot_r", {0, -1, .035f});
+            else if (seat && (name == "foot_l" || name == "foot_r"))
+                turn = glm::mat4(glm::transpose(glm::mat3(parent)));
             else if (name == "head")
                 turn = glm::rotate(M(1), .064f * std::sin(seconds * 1.46f), y) *
                        glm::rotate(M(1),
@@ -326,7 +328,7 @@ struct Rig {
             if (use == Tool::Desk) axes = axes * glm::mat3(-1, 0, 0, 0, 1, 0, 0, 0, -1);
         }
         if (use == Tool::Bed) {
-            origin += axes * V(.875f, .735f, 0);
+            origin += axes * V(person.female ? .875f : .95f, .735f, 0);
             axes = axes * glm::mat3(0, 0, -1, -1, 0, 0, 0, 1, 0);
         }
         if (use == Tool::Shower) origin.y += .19f;
@@ -334,7 +336,7 @@ struct Rig {
         posed.reserve(points.size());
         const auto outfit = outfitColor(person.outfit);
         const auto skin = skinColor(person.skin);
-        float width = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;
+        float bodyWidth = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;
         float bottom = 100;
         for (const auto& a : points) {
             M skinning(0);
@@ -343,20 +345,23 @@ struct Rig {
             Vertex v = a.v;
             auto c = a.pigment;
             // Keep value detail in the atlas while recoloring jacket panels separately from the shirt.
-            bool jacket =
-                person.female ? c.r > c.g * 1.75f && c.g < .51f : c.b > c.r * 1.25f && c.g > c.r * 1.23f;
-            if (v.pos.y > .85f && jacket) {
-                const V neutral = person.female ? V(.78f, .24f, .20f) : V(.17f, .36f, .39f);
-                v.color = {outfit / neutral, 1};
+            bool jacket = person.female
+                              ? c.r > c.g * 1.75f && c.g < .51f
+                              : v.pos.y > 1.055f && c.g > .19f && c.g > c.b * .64f && c.b > c.r * 1.25f;
+            if (v.pos.y > .89f && jacket) {
+                v.color = {outfit, 1};
                 if (person.outfitStyle == 1) v.color *= glm::vec4(.72f, .72f, .72f, 1);
-                if (person.outfitStyle == 2 && std::abs(v.pos.x) > .25f) v.color = {V(.98f) / neutral, 1};
+                if (person.outfitStyle == 2 &&
+                    (std::abs(v.pos.x) > .25f || std::abs(v.pos.y - (person.female ? 1.21f : 1.32f)) < .055f))
+                    v.color = {.97f, .95f, .89f, 1};
             } else if (v.pos.y > .85f && c.r > c.g * 1.13f && c.g > c.b && c.g > .19f) {
-                v.color = {skin / (person.female ? V(.84f, .59f, .45f) : V(.6f, .37f, .26f)), 1};
+                v.color = {skin, 1};
                 v.surface = Surface::Skin;
             }
             if (v.surface != Surface::Skin) v.surface = Surface::Cloth;
             v.pos = V(skinning * glm::vec4(v.pos, 1));
-            v.pos.x *= width;
+            v.pos.x *= bodyWidth;
+            v.normal.x /= bodyWidth;
             bottom = std::min(bottom, v.pos.y);
             v.normal = glm::normalize(axes * (glm::mat3(skinning) * v.normal));
             v.pos = axes * v.pos;
@@ -370,7 +375,7 @@ struct Rig {
             out.push_back(v);
         }
         auto pivot = V(palette[head] * bones[head].bind[3]);
-        pivot.x *= width;
+        pivot.x *= bodyWidth;
         drawAnimeHead(out, person, origin + axes * pivot, axes * glm::mat3(palette[head]), time,
                       use == Tool::Bed, r.socializing());
     }

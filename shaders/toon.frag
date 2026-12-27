@@ -124,6 +124,15 @@ void main() {
     vec3 base=painted(linearColor(tint.rgb)*linearColor(tex.rgb));
     vec3 n=dot(worldNormal,worldNormal)>.00001?normalize(worldNormal):vec3(0,1,0);
     n=mappedNormal(n,mat.maps.x);
+    // Mask by pigment per fragment. The teal atlas has almost zero red in
+    // the vest, so recover the painted value before applying a new color.
+    if ((slot==5 || slot==6) && any(lessThan(tint.rgb,vec3(.998)))) {
+        bool jacket = slot==5 ? tex.r>1.65*tex.g && tex.g<.53 :
+            tex.g>.18 && tex.g>tex.b*.64 && tex.b>tex.r*1.25;
+        float brightness = jacket ? (slot==5 ? tex.r/.72 : tex.g/.35) :
+            (surface==SKIN ? tex.r/(slot==5?.84:.68) : 0.);
+        base=brightness>0. ? linearColor(tint.rgb*clamp(brightness,.46,1.38)) : linearColor(tex.rgb);
+    }
     vec3 orm=sampleMap(mat.maps.y).rgb;
     float rough=clamp(mat.factors.x*orm.g,.09,1.);
     float metal=mat.factors.y*orm.b;

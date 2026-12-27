@@ -22,6 +22,7 @@ The reference file here is `../sushi-game-engine/build-payne-fab/cast/authoring/
 ```powershell
 $reference = "../sushi-game-engine/build-payne-fab/cast/authoring/assets/large_assets/authoring/SKM_Manny.glb"
 python tools/fit_mannequin.py build/florUEWalk.glb $reference large_assets/models/flor-meshy.glb --quinn
+python tools/fit_mannequin.py build/elioUEWalk.glb $reference large_assets/models/elio-meshy.glb
 ```
 
 To replace the walk, append `--walk path/to/walk.glb`. Export a skinned, in-place GLB with the same local bone axes and names, parent-first joints, linear keys and the intended walk as its first clip. The fitter checks hierarchy, matches joints by name, preserves the fitted bone lengths and scales pelvis motion. The runtime does not read native Unreal packages, FBX files, animation blueprints or arbitrary skeletons. Keep the packed color atlas with the character. The in-game wardrobe tints fabric panels, so the styles share one garment silhouette per body.
@@ -29,3 +30,4 @@ To replace the walk, append `--walk path/to/walk.glb`. Export a skinned, in-plac
 | Resident | Meshy reference | Meshy mesh | UE5 rig |
 | --- | --- | --- | --- |
 | Flor | 01a2b778-f376-724b-ae0e-794c6163c9b4 | 01a2b77a-ee26-7710-811e-fca676f9759c | 01a2b786-1297-72b7-90eb-b2e588851c77 |
+| Elio | 01a2b78d-f3a7-7122-9e22-de0b12b22b8a | 01a2b78e-9dfb-74e3-89a1-d977139ac8f2 | 01a2b78f-ba22-75ca-9878-eafd2da99518 |

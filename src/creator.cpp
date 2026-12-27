@@ -52,7 +52,14 @@ void App::creator(const Input& in) {
         if (ui.button({x + 31 + i * 209, y + 202, 200, 44}, i ? "Male" : "Female",
                       p.female == (i == 0) ? Style::Filled : Style::Plain)) {
             p.female = !i;
-            if (p.name == "Elio" || p.name == "Flor") p.name = i ? "Elio" : "Flor";
+            if (p.name == "Elio" || p.name == "Flor") {
+                if (p.skin == (i ? 0 : 2) && p.hair == (i ? 0 : 1) && p.outfit == (i ? 2 : 0)) {
+                    p.skin = i ? 2 : 0;
+                    p.hair = i ? 1 : 0;
+                    p.outfit = i ? 0 : 2;
+                }
+                p.name = i ? "Elio" : "Flor";
+            }
         }
     }
     const char* tabs[] = {"Look", "Wardrobe", "Personality"};
@@ -99,7 +106,7 @@ void App::creator(const Input& in) {
              {p.female ? "Bob" : "Side part", p.female ? "Ponytail" : "Waves", "Long", "Bun"}, 521);
         palette("Hair color", 577, p.hair, hairColor);
     } else {
-        step("Outfit", p.outfitStyle, {"Hoodie", "Smart", "Sport"}, 370);
+        step("Outfit", p.outfitStyle, {"Classic", "Dark", "Sport"}, 370);
         palette("Fabric", 435, p.outfit, outfitColor);
         ui.text("Coordinated looks", x + 31, y + 500, 21, ink, Font::Bold);
         for (int i = 0; i < 3; ++i) {

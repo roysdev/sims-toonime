@@ -77,6 +77,9 @@ void App::smoke(const fs::path& directory) {
     click(cx - 176, cy - 145);
     require(!game.person.female);
     capture("creator-male");
+    creatorZoom = 4.3f;
+    capture("elio-face");
+    creatorZoom = 1;
     previewYaw = -1.5707963f;
     capture("manny-side");
     previewYaw = 0;
@@ -338,12 +341,42 @@ void App::smoke(const fs::path& directory) {
     capture("four-live");
     require(game.save(savePath) && loaded.load(savePath) && loaded.count() == 4);
     wallMode = 0;
-    for (int i = 1; i < 3; ++i) {
+    for (bool female : {true, false}) {
+        for (int i = 0; i < int(Tool::Count); ++i) {
+            Tool type = Tool(i);
+            if (!isFurniture(type)) continue;
+            game = Game{};
+            require(game.buy(0, 0));
+            game.person.name = female ? "Flor" : "Elio";
+            game.person.female = female;
+            game.person.hair = female ? 0 : 1;
+            game.person.outfit = female ? 2 : 0;
+            game.person.skin = female ? 0 : 2;
+            require(game.build({type, {6, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
+            require(game.interact({6, 6}));
+            for (int k = 0; k < 150 && game.moving(); ++k)
+                game.tick(.1);
+            require(game.activity() == type);
+            zoom = 4.4f;
+            yaw = type == Tool::Bed ? .13f : 1.2f;
+            pitch = type == Tool::Bed ? .93f : .23f;
+            pan = {};
+            frame(w, h, {}, 0);
+            for (auto& v : mesh)
+                require(std::isfinite(v.pos.x + v.pos.y + v.pos.z));
+            if (type == Tool::Bed || type == Tool::Chair || type == Tool::Fridge || type == Tool::Desk) {
+                std::string name = std::string(female ? "flor-" : "elio-") + label(type);
+                capture(name.c_str());
+            }
+        }
+    }
+    resetView();
+    for (int i = 0; i < 3; ++i) {
         game = Game{};
         require(game.buy(i, 0) && game.starter());
         zoom = 1;
         until = 0;
-        capture(i == 1 ? "maple" : "peachbank");
+        capture(i == 0 ? "clover" : i == 1 ? "maple" : "peachbank");
     }
 }
 } // namespace toon

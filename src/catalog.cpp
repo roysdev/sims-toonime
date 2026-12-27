@@ -42,7 +42,7 @@ const char* hintFor(Tool t) {
     case Tool::Sell:
         return "Remove a structure or sell furniture for 80%.";
     default:
-        return "Click to place. R rotates. Shift+R turns 15 degrees.";
+        return "Shift+drag to rotate freely. R turns 90 degrees.";
     }
 }
 
@@ -332,8 +332,8 @@ void App::buildBar(const Input& in) {
         ui.text(hintFor(tool), left + 570, bottom + 19, 17, muted, Font::Body, 0, width - 682);
     } else {
         const char* hint = cloneMode    ? "Click an item to buy another like it."
-                           : movingItem ? (moveFrom ? "Click to place for free. R rotates. Esc cancels."
-                                                    : "Click a piece of furniture to move it.")
+                           : movingItem ? (moveFrom ? "Shift+drag rotates. Click to place. Esc cancels."
+                                                    : "Pick furniture or drag a gold wall handle.")
                                         : hintFor(tool);
         ui.text(hint, left + 377, bottom + 19, 18, muted, Font::Body, 0, width - 488);
     }
