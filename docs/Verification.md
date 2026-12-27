@@ -1,0 +1,39 @@
+# Daybloom verification
+
+The Windows x64 Release build passed the household tests and the installed Vulkan playthrough. The playthrough produced 61 screenshots. It used packaged models, textures and compiled shaders. Meshy, Python and the reference repositories are only needed for authoring or optional checks.
+
+## What was checked
+
+- Create a household and view both rigs from the front, side and back. Compare the face close-ups, haircut, fabric recoloring, walking, conversation, seated poses and sleep. Both residents started all 16 object interactions. The automated checks confirm valid positions. Hand and clothing contact still need visual judgment.
+- Build a 4.2 × 3.6 m room for $936. Drag a corner, undo, fit openings and freely turn an object to 23°. Check price, affordability, connectivity, seated use, undo, redo and reload. Angled and curved fills follow joined wall endpoints. Crossing segments without a joint do not create a new corner. Rectangular roof generation and finish painting have more limited shape support.
+- Read save versions 1 through 6, check an invalid asset identifier and resume an active task. In the installed game, open a version 5 household, use the fridge, add a chair, advance a day and reload version 7. The editor writes stable identifiers for objects, actions and the resident body. Old appearance fields are preserved.
+- Check the missing-model fallback, small and large lots, all three districts, daylight, golden hour, dusk and night. The toon shading and vegetation adapt the local renderer references to Daybloom. Exact visual equivalence to the other engines was not measured.
+
+## Character review
+
+The [character guide](Characters.md) records the four local reference files, the fitting procedure and compatibility limits. To regenerate the comparison views in a source checkout, run these commands from the repository root after a Release build.
+
+```powershell
+cmake --install build --config Release --prefix out/Daybloom-UE5
+$folder = (Resolve-Path out/Daybloom-UE5).Path
+Start-Process -FilePath (Join-Path $folder Daybloom.exe) -WorkingDirectory $folder -ArgumentList '--smoke','verification' -WindowStyle Hidden -Wait
+python tests/verify_mannequin.py
+```
+
+Open `tools/pose_review.html` in the source checkout. It reads the four original PNGs from the D drive and the 1440 × 810 creator captures in `out/Daybloom-UE5/verification`. Drag the overlay slider to compare the front and side projections. Each view scales to the same crown-to-sole height. The original reference art stays on the authoring machine.
+
+The optional Python check uses NumPy and SciPy. It checks the 161 joint names and parents, local bind matrices, arm direction in both projections, leg spacing, sole height, normalized weights and 32 walk samples per model. The alternate walk import was tested with a fitted GLB. A separate Unreal animation pack has yet to be tested.
+
+## Frame times
+
+The benchmark uses a hidden 1440 × 810 Vulkan window, a furnished 20 m Peachbank lot, four residents and 18 additional plantings. Each row measures 120 frames after 20 warmups on this Windows machine. The baseline is commit `a07a79d` with the same benchmark fixture added in a separate build directory. The renderer and camera differ between builds.
+
+| Configuration | Median | 95th percentile | Process working set |
+| --- | ---: | ---: | ---: |
+| Original build | 11.63 ms | 14.39 ms | 196 MiB |
+| Full | 17.05 ms | 19.44 ms | 261 MiB |
+| Full without sun shadows | 10.30 ms | 12.39 ms | 262 MiB |
+| Full without grass blades | 13.15 ms | 15.26 ms | 262 MiB |
+| Light | 8.95 ms | 9.96 ms | 235 MiB |
+
+F9 switches between Full and Light for this session. Light halves grass density and disables directional shadows. Generating the four resident meshes, including CPU skinning and faces, averaged 3.08 ms separately. Working set is sampled after each run and excludes dedicated GPU memory. These frame times include CPU work and frame synchronization. They are not isolated GPU timings or predictions for other machines.

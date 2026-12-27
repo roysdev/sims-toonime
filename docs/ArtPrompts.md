@@ -28,9 +28,11 @@ The built-in ImageGen tool made these four PNGs. The gallery on the title screen
 
 ## Character models
 
-The live characters use the configurable geometry and poses from `src/scene.cpp`. The neutral static mesh exports are [Blossom](../large_assets/models/blossom.glb) and [Sprout](../large_assets/models/sprout.glb). Build and run the `export_residents` tool to regenerate them.
+Flor and Elio use [fitted Meshy bodies](Characters.md) with editable anime heads, UE5 mannequin joint names and a neutral A-pose. The game retains the built-in residents as a fallback. The static Blossom and Sprout exports reproduce the earlier design.
 
-Two earlier Tripo Studio character studies were generated with Smart Mesh, Nexus v2.0, 8,000 target faces, textures and delight enabled, with PBR and quads disabled. Both Studio export downloads returned HTTP 403. They are optional and are absent from this distribution. The game looks for self-contained GLBs in `large_assets/models` using the filenames below. A successful import enables **Use Tripo model** in Wardrobe. The imported mesh has its own appearance and uses rigid poses.
+### Historical studies
+
+The two Tripo briefs below predate the Meshy models. These filenames are archival.
 
 ### Flor in `flor.glb`
 

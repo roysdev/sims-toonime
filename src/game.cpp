@@ -9,6 +9,7 @@
 #include <locale>
 #include <queue>
 #include <utility>
+#include <string_view>
 
 namespace toon {
 
@@ -67,6 +68,34 @@ static_assert(std::size(catalog) == static_cast<int>(Tool::Count));
 constexpr int maxFunds = 1'000'000'000;
 // Keep the no-activity sentinel stable when build tools are appended to the catalog.
 constexpr int noActivity = 28;
+// Stable asset keys are independent of display names and enum order.
+struct AssetKey {
+    Tool type;
+    std::string_view key;
+};
+constexpr AssetKey assets[] = {
+    {Tool::Bed, "bed"},         {Tool::Fridge, "fridge"},     {Tool::Shower, "shower"},
+    {Tool::Sofa, "sofa"},       {Tool::Desk, "desk"},         {Tool::Plant, "plant"},
+    {Tool::Toilet, "toilet"},   {Tool::Table, "table"},       {Tool::Chair, "chair"},
+    {Tool::Lamp, "lamp"},       {Tool::Bookcase, "bookcase"}, {Tool::Sink, "sink"},
+    {Tool::Counter, "counter"}, {Tool::Dresser, "dresser"},   {Tool::Tree, "tree"},
+    {Tool::Flowers, "flowers"}, {Tool::Count, "idle"}};
+std::string_view assetKey(Tool type) {
+    for (auto& a : assets)
+        if (a.type == type) return a.key;
+    return {};
+}
+bool readAsset(std::istream& input, Tool& type) {
+    std::string key;
+    if (!(input >> key)) return false;
+    for (auto& a : assets)
+        if (a.key == key) {
+            type = a.type;
+            return true;
+        }
+    return false;
+}
+
 constexpr std::array<Cell, 4> offsets{{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
 
 bool wallLine(Tool t) {
@@ -1455,7 +1484,7 @@ bool Game::save(const std::filesystem::path& path) {
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 6\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 7\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -1470,7 +1499,7 @@ bool Game::save(const std::filesystem::path& path) {
             << ' ' << w.length << ' ' << w.angle << '\n';
     out << house.objects.size() << '\n';
     for (const Object& o : house.objects)
-        out << o.at.x << ' ' << o.at.z << ' ' << static_cast<int>(o.type) << ' ' << o.rotation << '\n';
+        out << o.at.x << ' ' << o.at.z << ' ' << assetKey(o.type) << ' ' << o.rotation << '\n';
     out << house.surfaces.size() << '\n';
     for (const auto& s : house.surfaces)
         out << s.at.x << ' ' << s.at.z << ' ' << int(s.type) << ' ' << s.finish << '\n';
@@ -1478,14 +1507,14 @@ bool Game::save(const std::filesystem::path& path) {
     for (int i = 0; i < count(); ++i) {
         const auto& r = member(i);
         const auto& p = r.person;
-        out << std::quoted(p.name) << ' ' << p.female << ' ' << p.skin << ' ' << p.hair << ' ' << p.outfit
-            << ' ' << p.studioModel << ' ' << p.hairStyle << ' ' << p.outfitStyle << ' ' << p.build << ' '
-            << p.face << ' ' << p.trait << '\n'
+        out << std::quoted(p.name) << ' ' << (p.female ? "flor.ue5" : "elio.ue5") << ' ' << p.skin << ' '
+            << p.hair << ' ' << p.outfit << ' ' << p.studioModel << ' ' << p.hairStyle << ' ' << p.outfitStyle
+            << ' ' << p.build << ' ' << p.face << ' ' << p.trait << '\n'
             << r.x << ' ' << r.z << ' ' << r.yaw << ' ' << r.hunger << ' ' << r.energy << ' ' << r.hygiene
             << ' ' << r.fun << ' ' << r.bladder << ' ' << r.social << '\n'
             << r.career << ' ' << r.level << ' ' << r.shifts << ' ' << r.workLeft << ' ' << r.lastShift << ' '
             << r.earned << '\n'
-            << (r.pending == Tool::Count ? noActivity : int(r.pending)) << ' ' << r.route.size() << '\n';
+            << assetKey(r.pending) << ' ' << r.route.size() << '\n';
         for (Cell c : r.route)
             out << c.x << ' ' << c.z << '\n';
         out << r.autonomy << ' ' << r.autonomyDelay << ' ' << r.useLeft << ' ' << r.target.x << ' '
@@ -1516,7 +1545,7 @@ bool Game::load(const std::filesystem::path& path) {
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 6) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 7) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.person.name) >> g.person.female >> g.person.skin >> g.person.hair >>
               g.person.outfit))
@@ -1557,9 +1586,14 @@ bool Game::load(const std::filesystem::path& path) {
     }
     if (!readCount(g.house.objects, g.house.metric ? 4096 : n * n)) return false;
     for (Object& o : g.house.objects) {
-        if (!(in >> o.at.x >> o.at.z >> tool >> o.rotation)) return false;
-        if (version < 6 && o.rotation > 23) return false;
-        o.type = static_cast<Tool>(tool);
+        if (!(in >> o.at.x >> o.at.z)) return false;
+        if (version >= 7) {
+            if (!readAsset(in, o.type)) return false;
+        } else {
+            if (!(in >> tool)) return false;
+            o.type = static_cast<Tool>(tool);
+        }
+        if (!(in >> o.rotation) || (version < 6 && o.rotation > 23)) return false;
     }
     if (version >= 4) {
         if (!readCount(g.house.surfaces, 2 * n * n)) return false;
@@ -1575,14 +1609,26 @@ bool Game::load(const std::filesystem::path& path) {
         auto& r = g.member(i);
         if (version >= 4) {
             auto& p = r.person;
-            if (!(in >> std::quoted(p.name) >> p.female >> p.skin >> p.hair >> p.outfit >> p.studioModel >>
-                  p.hairStyle >> p.outfitStyle >> p.build >> p.face >> p.trait >> r.x >> r.z >> r.yaw >>
-                  r.hunger >> r.energy >> r.hygiene >> r.fun >> r.bladder >> r.social >> r.career >> r.level >>
-                  r.shifts >> r.workLeft >> r.lastShift >> r.earned))
+            if (!(in >> std::quoted(p.name))) return false;
+            if (version >= 7) {
+                std::string profile;
+                if (!(in >> profile) || (profile != "flor.ue5" && profile != "elio.ue5")) return false;
+                p.female = profile == "flor.ue5";
+            } else if (!(in >> p.female))
+                return false;
+            if (!(in >> p.skin >> p.hair >> p.outfit >> p.studioModel >> p.hairStyle >> p.outfitStyle >>
+                  p.build >> p.face >> p.trait >> r.x >> r.z >> r.yaw >> r.hunger >> r.energy >> r.hygiene >>
+                  r.fun >> r.bladder >> r.social >> r.career >> r.level >> r.shifts >> r.workLeft >>
+                  r.lastShift >> r.earned))
                 return false;
         }
-        if (!(in >> tool) || !readCount(r.route, g.house.metric ? 16 * n * n + 1 : n * n)) return false;
-        r.pending = tool == (version < 4 ? 12 : noActivity) ? Tool::Count : static_cast<Tool>(tool);
+        if (version >= 7) {
+            if (!readAsset(in, r.pending)) return false;
+        } else {
+            if (!(in >> tool)) return false;
+            r.pending = tool == (version < 4 ? 12 : noActivity) ? Tool::Count : static_cast<Tool>(tool);
+        }
+        if (!readCount(r.route, g.house.metric ? 16 * n * n + 1 : n * n)) return false;
         for (Cell& c : r.route)
             if (!(in >> c.x >> c.z)) return false;
         if (version >= 3) {

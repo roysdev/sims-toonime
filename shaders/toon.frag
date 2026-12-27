@@ -34,6 +34,7 @@ vec3 linearColor(vec3 c) {
 }
 
 float visibility(vec3 n) {
+    if(frame.features.x<.5) return 1.;
     vec3 q=(frame.lightMatrix*vec4(world+n*.009,1)).xyz;
     vec2 uv=q.xy*.5+.5;
     vec2 texel=1./vec2(textureSize(shadowMap,0));

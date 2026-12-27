@@ -964,7 +964,8 @@ void tree(Mesh m, const Palette& p, float k, bool pine) {
 }
 
 // Rasterize the editable footprint once per patch, with four independently seeded blades per root.
-void meadow(Mesh m, const Game& game, V color) {
+void meadow(Mesh m, const Game& game, V color, int blades) {
+    if (blades <= 0) return;
     constexpr int density = 5;
     const int cells = game.size() * density;
     std::vector<unsigned char> blocked(cells * cells);
@@ -1006,7 +1007,7 @@ void meadow(Mesh m, const Game& game, V color) {
             if (blocked[z * cells + x]) continue;
             Scatter rng{(unsigned(x) * 198491317u) ^ (unsigned(z) * 6542989u) ^ unsigned(game.world + 17)};
             bool border = std::min({z, x, cells - z - 1, cells - x - 1}) < 2;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < blades; i++) {
                 V root{(x + .07f + .86f * rng.unit()) / density, -.003f,
                        (z + .07f + .86f * rng.unit()) / density};
                 float h = (.55f + .62f * rng.unit()) * (border ? .225f : .076f);
@@ -1085,13 +1086,13 @@ void waterfront(Mesh m, float n, bool river, float time, Scatter rng) {
     }
 }
 
-void neighborhood(Mesh m, const Game& game, float time, bool night) {
+void neighborhood(Mesh m, const Game& game, float time, bool night, int blades) {
     const Palette& p = districts[game.world];
     const float n = float(game.size());
     Scatter rng{100u + unsigned(game.world * 10 + game.lot)};
     m.tile({n * .5f, -.05f, n * .5f}, 104, 104, p.grass);
     m.coated(Surface::Lawn).tile({n * .5f, 0, n * .5f}, n, n, p.lawn);
-    meadow(m, game, p.lawn);
+    meadow(m, game, p.lawn, blades);
     for (int i = 0; i < 74; ++i) {
         float a = rng.unit() * (n + 1), b = -.384f - rng.unit() * 1.617f;
         Mesh flower = m.local(i % 2 ? V{a, 0, b} : V{b, 0, a});
@@ -1549,6 +1550,7 @@ void drawAnimeHead(std::vector<Vertex>& vertices, const Character& p, glm::vec3 
 
 Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::mat4& matrix) {
     Lighting light;
+    light.features.x = view.shadows ? 1.f : 0.f;
     light.inverseViewProjection = glm::inverse(matrix);
     const bool studio = view.creator || game.size() <= 0;
     const float hour = studio ? 10.f : view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
@@ -1615,7 +1617,7 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
     float hour = view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
     bool night = hour < 6.f || hour >= 19.f;
 
-    neighborhood(m, game, view.seconds, night);
+    neighborhood(m, game, view.seconds, night, view.grassBlades);
     lot(m, game, view, night);
     highlight({vertices}, game, view);
 

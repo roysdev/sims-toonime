@@ -47,6 +47,7 @@ struct Lighting {
     std::array<Material, 16> materials{};
     std::array<glm::vec4,4> actors{};
     glm::vec4 focus{};
+    glm::vec4 features{1,0,0,0}; // X enables directional shadows.
 };
 
 struct Vertex {

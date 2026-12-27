@@ -932,7 +932,8 @@ struct Renderer::Impl {
                 Projection camera{transform, 0};
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, target.pipeline);
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), &camera);
-                vkCmdDraw(cmd, static_cast<uint32_t>(world.size()), 1, 0, 0);
+                if (&target!=&shadow || light.features.x>.5f)
+                    vkCmdDraw(cmd, static_cast<uint32_t>(world.size()), 1, 0, 0);
                 vkCmdEndRenderPass(cmd);
             };
             drawWorld(shadow, light.lightMatrix);

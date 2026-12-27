@@ -392,6 +392,26 @@ void olderSaves() {
         g.tick(1);
         CHECK(g.activity() == Tool::Fridge && g.activeObject()->at == Cell{8, 10});
     }
+    for (int version : {4, 5, 6}) {
+        int rotation = version == 4 ? 1 : version == 5 ? 5 : 2400;
+        std::ofstream(save.path) << "DAYBLOOM " << version << "\n0 0 8000 1 600 1\n"
+                                 << (version >= 5 ? "1 0\n" : "") << "0\n0\n1\n7 10 6 " << rotation
+                                 << "\n0\n1 0\n"
+                                 << "\"Lia\" 1 0 2 1 1 1 2 0 0 0\n6.5 10.5 0 5 80 80 80 80 80\n-1 0 0 0 0 0\n"
+                                 << "6 0\n0 0 12 7 10 -1 0 0\n0\nEND\n";
+        Game old;
+        CHECK(old.load(save.path) && old.funds == 8000 && old.activity() == Tool::Fridge);
+        CHECK(old.activeObject()->rotation == rotation && old.person.hairStyle == 1);
+        CHECK(old.save(save.path));
+        std::ifstream f(save.path);
+        std::string data((std::istreambuf_iterator<char>(f)), {});
+        f.close();
+        CHECK(data.starts_with("DAYBLOOM 7") && data.find("flor.ue5") != std::string::npos);
+        CHECK(old.load(save.path) && old.activity() == Tool::Fridge && old.actionLeft() == 12);
+        data.replace(data.find("fridge"), 6, "bogus");
+        std::ofstream(save.path) << data;
+        CHECK(!old.load(save.path) && old.activity() == Tool::Fridge);
+    }
     // A forged action cannot pay out without a reachable item and plausible duration.
     Game g;
     for (const auto* action : {"1 0 99 7 10", "1 0 20 0 0", "1 30 10 7 10", "1 0 -1 7 10"}) {

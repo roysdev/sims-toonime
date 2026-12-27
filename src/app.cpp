@@ -687,6 +687,11 @@ void App::inGame(const Input& in, float dt) {
             chooseTool(section ? Tool::Bed : Tool::Room);
         }
         if (in.key(GLFW_KEY_B)) go(screen == Screen::Live ? Screen::Build : Screen::Live);
+        if (in.key(GLFW_KEY_F9)) {
+            shadows = !shadows;
+            grassBlades = shadows ? 4 : 2;
+            say(shadows ? "Full lighting and grass" : "Light mode   /   Reduced grass and shadows");
+        }
         const bool ctrl = in.ctrl;
         if (ctrl && in.key(GLFW_KEY_S)) saveGame();
         if (screen == Screen::Build) {
@@ -884,6 +889,8 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
     now += float(dt);
     ui.frame(width, height, in.mouse, in.press);
     scene = {};
+    scene.grassBlades = grassBlades;
+    scene.shadows = shadows;
     mesh.clear();
     sky = rgb(0xceebdc);
     if (in.key(GLFW_KEY_ESCAPE)) back();

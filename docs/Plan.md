@@ -1,6 +1,6 @@
 # Daybloom phase plan
 
-**For review** — [Phases 7–14 · A cozy, vibrant life sim](VisualOverhaul.md). The first combined review follows a Meshy anime resident from a sunlit garden into a furnished home. Phases 1–6 below describe the existing game.
+**Playable build** — [Phases 7–14 · A cozy, vibrant life sim](VisualOverhaul.md). The [character workflow](Characters.md) covers the UE5 rig and anime appearance. Phases 1–6 below describe the existing game.
 
 ## Playable build
 
@@ -29,9 +29,9 @@ The local Stories Engine checkout and its AniHito project supplied interaction a
 | `Runtime/src/RuntimeApp.cpp` and `Engine/buildtools/src/BuildModeController*.cpp` | Mouse gestures, camera, keyboard tools, geometry edits and history |
 | `Docs/BuildModeStructuralEconomy.md` | Length pricing, shared walls, automatic room floors |
 
-Key decisions include one metre per world unit, continuous object centers, 15° minimum furniture rotation, and optional snapping. Room costs include the enclosed floor. Arc previews use true arc length for pricing and short segments for rendering and collision. Live mode uses left-click action choices, a right-click immediate order and Shift to queue. One shared active property keeps the initial save small.
+Key decisions include one metre per world unit, continuous object centers, free furniture rotation to hundredths of a degree, and optional snapping. Room costs include the enclosed floor. Arc previews use true arc length for pricing and short segments for rendering and collision. Live mode uses left-click action choices, a right-click immediate order and Shift to queue. One shared active property keeps the initial save small.
 
-## Proposed next phases
+## Visual overhaul and construction
 
 | Phase | What to review |
 | --- | --- |

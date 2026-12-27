@@ -1,8 +1,8 @@
 # Daybloom · A cozy, vibrant life sim
 
-**Proposal for review · Phases 7–14**
+**Implementation and review checklist · Phases 7–14**
 
-The [project plan](Plan.md) covers the playable build through phase 6. Everything below is proposed work.
+The [project plan](Plan.md) covers the build through phase 14. The review items below are visual goals. See [verification](Verification.md) for measured results and limitations.
 
 ## The first playable scene
 
@@ -33,7 +33,7 @@ Use restrained bloom around bright sources and fine, distance-fading outlines. K
 
 ## Phase 7 · A camera that can enter the home
 
-The [current camera](../src/app.cpp) orbits with an orthographic projection. Free placement already exists, but the high diagonal view, repeated floor seams and [starter layout](../src/game.cpp) reinforce the impression of a board.
+The [camera](../src/app.cpp) uses perspective in Live and Build. T switches to orthographic drafting. The grid starts hidden.
 
 - Make perspective the default in Live and Build. Support low indoor views, continuous orbit, cursor-centered zoom and smooth follow. Keep an optional orthographic overhead drafting view with a return to the previous camera.
 - Share projection and picking math across the game and [playthrough](../tests/playthrough.cpp). Divide projected points by clip-space W and construct rays from unprojected near and far points. Account for the catalog covering part of the view.
@@ -43,7 +43,7 @@ The [current camera](../src/app.cpp) orbits with an orthographic projection. Fre
 
 ## Phase 8 · Cartoon Open World materials and lighting
 
-Port the relevant source into Daybloom's existing Vulkan renderer. Keep the game independently buildable. The current [fragment shader](../shaders/toon.frag) uses a fixed sun and color bands. The [renderer](../src/renderer.cpp) draws world and interface into one render pass with a shared texture array.
+The [fragment shader](../shaders/toon.frag) adapts the reference surface response to Daybloom. The [renderer](../src/renderer.cpp) separates shadow, HDR, post-processing and interface passes.
 
 1. **Materials.** Introduce reusable meshes and material bindings per primitive. Support standard, skin, cloth, clearcoat and foliage surfaces. Read sRGB base color and emissive maps, linear normals and packed occlusion, roughness and metalness in R, G and B. Preserve alpha masks, blending, two-sided materials, UV scale and tint. Give missing maps safe defaults.
 2. **Light response.** Port the reference diffuse ramp, roughness-dependent GGX highlights, warm light-facing rim, sky fill and reduced normal-map strength. Add sun shadows, sky reflections, local lamps and time-of-day lighting. Retire the duplicate night tints and painted contact ellipses as real lighting takes over.
@@ -85,10 +85,10 @@ Keep the lot editable. Derive grass exclusions from the actual footprints of roo
 
 ## Phase 11 · First playable Meshy anime resident
 
-Start with Flor to prove the complete character workflow before commissioning the rest of the cast. The [current importer](../src/resident.cpp) expects one base-color atlas and fakes a walking stride. Imported looks bypass the built-in furniture poses and use a static portrait. Replacing a GLB alone would lose key parts of Live mode.
+Flor and Elio use [UE5 mannequin profiles](Characters.md), fitted to the front and left-facing guides. The [importer](../src/resident.cpp) uses weighted skinning, an embedded walk and an editable head. Create opens in the fitted A-pose.
 
 1. **Appearance.** Prepare a full-body reference from the existing portrait direction. Preserve Flor's chestnut bob, amber eyes, coral layer and ivory shirt. Review front, side and back views for mature proportions, an expressive face and a readable silhouette.
-2. **Generation.** Use Meshy's hosted image-to-3D tools, smart topology and a T-pose. Set a game mesh budget, inspect the textured model, set height in metres and put the origin at the feet. Check rigging eligibility, rig the character and inspect the skinned GLB. Verify texture regions and skin weights before making variants.
+2. **Generation.** Use Meshy's hosted image-to-3D tools, smart topology and a temporary T-pose for rigging. Bake the mannequin A-pose for the game. Set a game mesh budget, inspect the textured model, set height in metres and put the origin at the feet. Check rigging eligibility, rig the character and inspect the skinned GLB. Verify texture regions and skin weights before making variants.
 3. **Animation.** Import joints, inverse bind matrices, weights and clips. Map the rig to common poses. Match walking pace to movement and align hands and hips to the fridge, chair and sofa. Check blinking, expression, turns, planted feet and clothing deformation.
 4. **Customization.** Separate or mask skin, eyes, hair, clothing and shoes. Plan manual cleanup for fused garments or hair. Test one hairstyle change and one wardrobe change before expanding the cast. Render [portraits](../src/portraits.cpp) from the same dressed model as Create and Live.
 
@@ -127,7 +127,7 @@ Convert the remaining bedroom, bathroom, kitchen, living, work and garden items 
 
 ## Local source map
 
-Paths below are relative to the Daybloom repository root. They identify reference implementations for future work.
+Paths below are relative to the Daybloom repository root. They identify the reference implementations used during the overhaul.
 
 | Source | Files to consult |
 | --- | --- |

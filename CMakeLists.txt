@@ -68,7 +68,9 @@ target_compile_definitions(Daybloom PRIVATE
   DAYBLOOM_SHADERS="${CMAKE_CURRENT_BINARY_DIR}/shaders")
 install(TARGETS Daybloom RUNTIME DESTINATION .)
 install(FILES ${shaders} DESTINATION shaders)
-install(DIRECTORY large_assets DESTINATION . PATTERN "*.dat" EXCLUDE PATTERN "screenshots" EXCLUDE)
+install(DIRECTORY large_assets DESTINATION .
+    PATTERN "*.dat" EXCLUDE PATTERN "screenshots" EXCLUDE
+    PATTERN "blossom.glb" EXCLUDE PATTERN "sprout.glb" EXCLUDE)
 install(FILES "${glfw_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME glfw.md)
 install(FILES "${glm_SOURCE_DIR}/copying.txt" DESTINATION licenses RENAME glm.txt)
 install(FILES "${stb_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME stb.txt)

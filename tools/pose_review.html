@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daybloom · A-pose review</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:3vw;max-width:1280px;background:#fcf8ef;color:#183f39;font:16px/1.5 system-ui,sans-serif}
+h1{font:600 clamp(2rem,4.3vw,3.8rem)/1 Georgia,serif;margin:12px 0}
+header,section,nav{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+nav{background:white;border:1px solid #d4e3d7;border-radius:2em;padding:5px;gap:4px}
+button{font:inherit;font-weight:600;border:0;padding:.54em 1.1em;border-radius:2em;color:inherit;background:transparent;cursor:pointer}
+button[aria-pressed=true]{background:#146957;color:white}
+section{margin:20px 0 12px}
+section label{display:flex;gap:12px;align-items:center}
+input{accent-color:#15765e}
+main{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+figure{background:white;border-radius:16px;margin:0;overflow:hidden;box-shadow:0 3px 12px #144f3e0b}
+figcaption{font-weight:650;padding:14px 12px;text-align:center}
+.view{aspect-ratio: .642;overflow:hidden;position:relative;isolation:isolate}
+.view img{display:block;position:absolute;max-width:none;left:50%;bottom:4%;width:auto}
+.overlay{mix-blend-mode:multiply}
+.view:after{content:"";display:var(--guides,block);position:absolute;inset:4% 0;background:repeating-linear-gradient(#15675344 0 1px,transparent 1px 10%),linear-gradient(to right,transparent calc(50% - .5px),#15675355 50%,transparent calc(50% + .5px));border-bottom:1px solid #15675377;pointer-events:none}
+p{max-width:74ch;margin:14px 0}
+#missing{color:#9d3221}
+small{font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:#167961}
+@media(max-width:800px){main{grid-template-columns:repeat(2,1fr)}}
+</style>
+<header>
+<div><small>Daybloom &nbsp; / &nbsp; Character studio</small><h1>A-pose review</h1></div>
+<nav><button id="flor" aria-pressed="true">Flor &amp; Quinn</button><button id="elio" aria-pressed="false">Elio &amp; Manny</button></nav>
+</header>
+<section>
+<label><input type="checkbox" id="guides" checked>Height guides</label>
+<label>Reference overlay <input id="mix" type="range" value="0" min="0" max="100"><output>0%</output></label>
+</section>
+<main></main>
+<p>Each view lines up the crown and soles. The guides mark tenths of the visible height. Use the overlay to check shoulder width, elbow angle, forward reach and knee spacing. Clothing, hair and body proportions differ.</p>
+<p id="missing" hidden>One or more local files are missing. Check the four guides on D and run the installed playthrough as described in the verification notes.</p>
+<script>
+const main=document.querySelector('main'), mix=document.querySelector('#mix');
+function layer(box,path,height,center,feet,isOverlay=false){
+    const img=document.createElement('img');
+    img.alt='';
+    img.onerror=()=>document.querySelector('#missing').hidden=false;
+    img.style.height=(92*height/(feet-center.top))+'%';
+    img.style.transform='translate(-'+100*center.x+'%, '+100*(1-feet/height)+'%)';
+    if(isOverlay)img.className='overlay';
+    img.src=path;
+    box.append(img);
+}
+function blend(){
+    document.querySelector('output').value=mix.value+'%';
+    document.querySelectorAll('.overlay').forEach(img=>img.style.opacity=mix.value/100);
+}
+function show(flor){
+    main.replaceChildren();
+    document.querySelector('#flor').setAttribute('aria-pressed',flor);
+    document.querySelector('#elio').setAttribute('aria-pressed',!flor);
+    const guide=flor?'Quinn':'Manny', actor=flor?'Flor':'Elio';
+    const folder='../out/Daybloom-UE5/verification/';
+    for(const side of [false,true]){
+        const label=side?'Side':'Front';
+        const sheet='file:///D:/'+guide+'_'+label+'.png';
+        const render=folder+(side?guide.toLowerCase()+'-side':flor?'creator':'creator-male')+'.png';
+        const reference={top:flor?156:152,x:.5};
+        for(const model of [false,true]){
+            const card=document.createElement('figure'),box=document.createElement('div');
+            box.className='view';
+            const caption=document.createElement('figcaption');
+            caption.textContent=(model?actor:guide)+' · '+label;
+            card.append(box,caption);
+            main.append(card);
+            if(model)layer(box,render,810,{top:flor?189:162,x:960/1440},597);
+            layer(box,sheet,2048,reference,1910,model);
+        }
+    }
+    blend();
+}
+document.querySelector('#flor').onclick=()=>show(true);
+document.querySelector('#elio').onclick=()=>show(false);
+document.querySelector('#guides').onchange=e=>main.style.setProperty('--guides',e.target.checked?'block':'none');
+mix.oninput=blend;
+show(true);
+</script>
+</html>

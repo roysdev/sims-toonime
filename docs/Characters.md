@@ -1,6 +1,6 @@
 # Daybloom residents
 
-Create opens on the A-pose looking straight ahead. Two left turns give the left-facing side view. Live uses the bind pose as the basis for idle, walk, seated, reach, sleep and social poses. The game draws a customizable anime head at the animated head joint. The Meshy body, clothes, shoes, skin weights and walk use an embedded GLB. A generic GLB viewer will show the original baked face.
+See the [verification notes](Verification.md) to open the local pose comparison. Create opens on the A-pose looking straight ahead. Two left turns give the left-facing side view. Live uses the bind pose as the basis for idle, walk, seated, reach, sleep and social poses. The game draws a customizable anime head at the animated head joint. The Meshy body, clothes, shoes, skin weights and walk use an embedded GLB. A generic GLB viewer will show the original baked face.
 
 ## Reference files
 

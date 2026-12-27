@@ -2,6 +2,13 @@
 #include "layout.hpp"
 #include "camera.hpp"
 #include <fstream>
+#include <algorithm>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+#endif
+
 #include <source_location>
 #include <stdexcept>
 
@@ -59,6 +66,8 @@ void App::smoke(const fs::path& directory) {
     capture("creator");
     previewYaw = -1.5707963f;
     capture("quinn-side");
+    previewYaw = -3.14159265f;
+    capture("quinn-back");
     previewYaw = 0;
     click(cx + 475, cy - 315);
     require(creatorZoom > 2);
@@ -67,6 +76,12 @@ void App::smoke(const fs::path& directory) {
     click(cx - 330, cy - 76);
     require(creatorTab == 1);
     capture("wardrobe");
+    auto originalLook = game.person;
+    game.person.hairStyle = 1;
+    game.person.outfitStyle = 2;
+    game.person.outfit = 3;
+    capture("variation");
+    game.person = originalLook;
     click(cx - 467, cy - 76);
     click(cx - 360, cy - 209);
     Input type;
@@ -82,6 +97,8 @@ void App::smoke(const fs::path& directory) {
     creatorZoom = 1;
     previewYaw = -1.5707963f;
     capture("manny-side");
+    previewYaw = -3.14159265f;
+    capture("manny-back");
     previewYaw = 0;
     click(cx - 421, cy - 145);
     click(cx - 259, cy + 313);
@@ -341,6 +358,84 @@ void App::smoke(const fs::path& directory) {
     capture("four-live");
     require(game.save(savePath) && loaded.load(savePath) && loaded.count() == 4);
     wallMode = 0;
+    // A repeatable large-lot workload. Keep this fixture identical for baseline builds.
+    game = Game{};
+    for (int i = 1; i < 4; i++) {
+        Character p;
+        p.female = i % 2 == 0;
+        p.name = "Housemate " + to_string(i);
+        p.hair = i;
+        p.outfit = i;
+        require(game.addResident(p));
+    }
+    require(game.buy(2, 2));
+    game.house.metric = true;
+    require(game.starter(true));
+    for (int i = 1; i <= 17; i += 2) {
+        for (int z : {1, 16}) {
+            Cell center{i + .5f, z + .5f};
+            require(game.build({i % 4 == 1 ? Tool::Tree : Tool::Flowers, center, center, 0, 0, true}));
+        }
+    }
+    resetView();
+    until = 0;
+    game.minute = 12 * 60;
+    std::ofstream perf(directory / "benchmark.txt");
+    perf << w << "x" << h << ", four residents, 20 m lot, furnished garden, 120 frames after 20 warmups\n";
+    auto measure = [&](const char* stage) {
+        std::vector<double> elapsed;
+        for (int i = 0; i < 140; ++i) {
+            double before = glfwGetTime();
+            frame(w, h, {}, 1. / 60);
+            if (i >= 20) elapsed.push_back((glfwGetTime() - before) * 1000.);
+        }
+        std::sort(elapsed.begin(), elapsed.end());
+        perf << stage << " median " << (elapsed[59] + elapsed[60]) * .5 << " ms, p95 " << elapsed[113]
+             << " ms, " << mesh.size() / 3 << " triangles";
+#ifdef _WIN32
+        PROCESS_MEMORY_COUNTERS memory{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)))
+            perf << ", working set " << memory.WorkingSetSize / 1048576. << " MiB";
+#endif
+        perf << '\n';
+    };
+    measure("Full");
+
+    capture("benchmark");
+    shadows = false;
+    measure("Without shadows");
+    shadows = true;
+    grassBlades = 0;
+    measure("Without grass");
+    key(GLFW_KEY_F9);
+    require(!shadows && grassBlades == 2);
+    measure("Light");
+    key(GLFW_KEY_F9);
+    require(shadows && grassBlades == 4);
+    std::vector<Vertex> actors;
+    double startActors = glfwGetTime();
+    for (int i = 0; i < 120; ++i) {
+        actors.clear();
+        scene.seconds += 1.f / 60;
+        models.draw(actors, game, scene);
+    }
+    perf << "Four resident meshes, skinning and faces on CPU " << (glfwGetTime() - startActors) * 1000 / 120
+         << " ms mean\n";
+    ResidentModels missing;
+    missing.load(renderer, directory / "missing-assets");
+    require(!missing.available(true) && !missing.available(false));
+    const auto legacy = directory / "legacy-v5.daybloom";
+    std::ofstream(legacy) << "DAYBLOOM 5\n0 0 8000 1 600 1\n1 0\n0\n0\n1\n7 10 6 5\n0\n1 0\n"
+                          << "\"Lia\" 1 0 2 1 1 1 2 0 0 0\n6.5 10.5 0 5 80 80 80 80 80\n-1 0 0 0 0 0\n"
+                          << "6 0\n0 0 12 7 10 -1 0 0\n0\nEND\n";
+    require(game.load(legacy) && game.activity() == Tool::Fridge);
+    game.tick(5);
+    require(game.build({Tool::Chair, {5, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
+    auto retained = game;
+    require(game.save(savePath));
+    game.tick(25 * 60);
+    require(game.day > retained.day);
+    require(game.save(savePath) && loaded.load(savePath) && loaded.day == game.day);
     for (bool female : {true, false}) {
         for (int i = 0; i < int(Tool::Count); ++i) {
             Tool type = Tool(i);
@@ -354,6 +449,16 @@ void App::smoke(const fs::path& directory) {
             game.person.skin = female ? 0 : 2;
             require(game.build({type, {6, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
             require(game.interact({6, 6}));
+            if (type == Tool::Chair) {
+                game.tick(.35);
+                require(game.moving());
+                pan = {float(game.x) - 6, float(game.z) - 6};
+                zoom = 4.1f;
+                pitch = .24f;
+                yaw = 1.97f;
+                animationTime = .15f;
+                capture(female ? "flor-walk" : "elio-walk");
+            }
             for (int k = 0; k < 150 && game.moving(); ++k)
                 game.tick(.1);
             require(game.activity() == type);

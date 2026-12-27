@@ -45,6 +45,8 @@ class App {
     Point actionCenter{}, pickupPoint{};
     bool pickingUp = false;
     bool followResident = false;
+    int grassBlades = 4;
+    bool shadows = true;
     int creatorTab = 0, wallMode = 0, previewTime = 0, category = 0, section = 0, firstTile = 0,
         socialTarget = -1;
     float pitch = .60f, previousPitch = .60f, creatorZoom = 1;

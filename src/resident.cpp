@@ -103,16 +103,8 @@ struct Rig {
     std::vector<Bone> bones;
     std::vector<PointWeight> points;
     std::vector<unsigned> triangles;
-    std::vector<unsigned char> pixels;
-    int width{}, height{};
     float duration = 0;
     int head = 0;
-    V sample(glm::vec2 uv) const {
-        int x = std::clamp(int(uv.x * width), 0, width - 1), y = std::clamp(int(uv.y * height), 0, height - 1);
-        auto p = pixels.data() + 4 * (y * width + x);
-        return V(p[0], p[1], p[2]) / 255.f;
-    }
-
     void read(const tinygltf::Model& model, int slot, Renderer& renderer) {
         const auto& skin = model.skins.at(0);
         Attribute matrices(model, skin.inverseBindMatrices, TINYGLTF_TYPE_MAT4);
@@ -165,11 +157,14 @@ struct Rig {
             bool rotate = channel.target_path == "rotation";
             Attribute t(model, s.input, TINYGLTF_TYPE_SCALAR);
             Attribute a(model, s.output, rotate ? TINYGLTF_TYPE_VEC4 : TINYGLTF_TYPE_VEC3);
-            if (t.count != a.count || s.interpolation != "LINEAR")
+            if (!t.count || t.count != a.count || s.interpolation != "LINEAR")
                 throw std::runtime_error("Expected linear walk clip");
             auto& times = rotate ? b.times : b.offsets;
             for (size_t k = 0; k < t.count; k++) {
-                times.push_back(t.channel(k, 0));
+                float key = t.channel(k, 0);
+                if (!std::isfinite(key) || key < 0 || (!times.empty() && key <= times.back()))
+                    throw std::runtime_error("Invalid walk timing");
+                times.push_back(key);
                 if (rotate)
                     b.rotations.emplace_back(a.channel(k, 3), a.channel(k, 0), a.channel(k, 1),
                                              a.channel(k, 2));
@@ -209,6 +204,11 @@ struct Rig {
                     if (a.joints[k] >= int(bones.size())) throw std::runtime_error("Missing joint");
                     a.weights[k] = w.channel(i, k);
                 }
+                float total = glm::dot(a.weights, glm::vec4(1));
+                if (!std::isfinite(total) || total < .001f ||
+                    glm::any(glm::lessThan(a.weights, glm::vec4(0))) || !std::isfinite(a.v.uv.x + a.v.uv.y))
+                    throw std::runtime_error("Invalid skin weights or UV");
+                a.weights /= total;
                 points.push_back(a);
             }
             for (size_t i = 0; i < index.count; i++) {
@@ -218,12 +218,10 @@ struct Rig {
             }
         }
         const auto& image = model.images.at(atlas);
-        width = image.width;
-        height = image.height;
+        int width = image.width, height = image.height;
         if (!(top > 0) || image.bits != 8 || image.component != 4 || width < 1 || height < 1 ||
             image.image.size() != size_t(width) * height * 4)
             throw std::runtime_error("Invalid Meshy texture or scale");
-        pixels = image.image;
         // Keep the authored neck and replace the baked photo-like face with a customizable head.
         float cutoff = bones[head].bind[3].y - .023f;
         std::vector<unsigned> body;
@@ -235,9 +233,26 @@ struct Rig {
                 body.insert(body.end(), triangles.begin() + i, triangles.begin() + i + 3);
         }
         triangles.swap(body);
-        for (auto& point : points)
-            point.pigment = sample(point.v.uv);
-        renderer.upload(slot, width, height, pixels.data());
+        // Remove unused vertices from the replaced head and cache the fabric
+        // mask input once. The GPU owns the only remaining atlas after load.
+        std::vector<int> remap(points.size(), -1);
+        std::vector<PointWeight> compact;
+        for (auto& index : triangles) {
+            int& mapped = remap[index];
+            if (mapped < 0) {
+                auto point = points[index];
+                auto uv = glm::clamp(point.v.uv, glm::vec2(0), glm::vec2(1));
+                int x = std::min(int(uv.x * width), width - 1), y = std::min(int(uv.y * height), height - 1);
+                auto pixel = image.image.data() + 4 * (size_t(y) * width + x);
+                point.pigment = V(pixel[0], pixel[1], pixel[2]) / 255.f;
+                mapped = int(compact.size());
+                compact.push_back(point);
+            }
+            index = unsigned(mapped);
+        }
+        if (compact.empty()) throw std::runtime_error("No body below the head joint");
+        points.swap(compact);
+        renderer.upload(slot, width, height, image.image.data());
     }
 
     template <class T>
