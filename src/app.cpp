@@ -265,7 +265,8 @@ void App::camera(const Input& in, float dt) {
         if (in.key(GLFW_KEY_HOME)) resetView();
         if (in.key(GLFW_KEY_V)) wallMode = (wallMode + 1) % 4;
         if (in.key(GLFW_KEY_T)) {
-            if (pitch > 1.35f) pitch = previousPitch;
+            if (pitch > 1.35f)
+                pitch = previousPitch;
             else {
                 previousPitch = pitch;
                 pitch = pi * .5f;
@@ -290,21 +291,23 @@ void App::camera(const Input& in, float dt) {
         const float width = span * ui.w / ui.h;
         const float distance = overhead ? 60.f : span / (2.f * std::tan(glm::radians(23.f)));
         scene.focus = {size / 2 + pan.x, aim, size / 2 + pan.y};
-        scene.eye = scene.focus + distance * glm::vec3(south.x * std::cos(pitch), std::sin(pitch),
-                                                        south.y * std::cos(pitch));
-        auto proj = overhead ? glm::ortho(-width/2, width/2, -span/2, span/2, .06f, 180.f)
+        scene.eye = scene.focus +
+                    distance * glm::vec3(south.x * std::cos(pitch), std::sin(pitch), south.y * std::cos(pitch));
+        auto proj = overhead ? glm::ortho(-width / 2, width / 2, -span / 2, span / 2, .06f, 180.f)
                              : glm::perspective(glm::radians(46.f), ui.w / ui.h, .06f, 180.f);
         proj[1][1] *= -1;
-        if (overhead) proj[3][1] = offset;
-        else proj[2][1] = -offset;
-        return proj * glm::lookAt(scene.eye, scene.focus, overhead ? glm::vec3(-south.x,0,-south.y)
-                                                                  : glm::vec3(0,1,0));
+        if (overhead)
+            proj[3][1] = offset;
+        else
+            proj[2][1] = -offset;
+        return proj * glm::lookAt(scene.eye, scene.focus,
+                                  overhead ? glm::vec3(-south.x, 0, -south.y) : glm::vec3(0, 1, 0));
     };
     auto groundAt = [&](float span, Point pixel) {
         const auto ray = pointerRay(viewAt(span), pixel, {ui.w, ui.h});
         float t = ray.delta.y < -.001f ? -ray.start.y / ray.delta.y : -1.f;
-        return t > 0 && t < 1 ? Point(ray.start.x + ray.delta.x*t, ray.start.z + ray.delta.z*t)
-                              : Point(scene.focus.x,scene.focus.z);
+        return t > 0 && t < 1 ? Point(ray.start.x + ray.delta.x * t, ray.start.z + ray.delta.z * t)
+                              : Point(scene.focus.x, scene.focus.z);
     };
     if (controls) {
         auto axis = [&](int a, int b) { return std::max(held(a), held(b)); };
@@ -325,7 +328,7 @@ void App::camera(const Input& in, float dt) {
         if (!followResident && !in.orbit && (in.dragging || height != oldHeight)) {
             const auto before = groundAt(oldHeight, ui.mouse - in.delta / ui.scale);
             const auto after = groundAt(height, ui.mouse);
-            if (glm::distance(before,after) < size) pan += before - after;
+            if (glm::distance(before, after) < size) pan += before - after;
         }
         if (followResident && !game.working()) {
             Cell at{game.x, game.z};
@@ -411,21 +414,22 @@ void App::pick(const Input& in) {
         for (int i = 0; i < game.count(); ++i) {
             if (i == game.selected() || game.member(i).working()) continue;
             const auto& r = game.member(i);
-            auto feet = projectPixel(matrix, {r.x,0,r.z}, {ui.w,ui.h});
-            auto head = projectPixel(matrix, {r.x,1.9f,r.z}, {ui.w,ui.h});
-            auto shoulder = projectPixel(matrix, {r.x + .36f*std::cos(yaw),1,r.z - .36f*std::sin(yaw)}, {ui.w,ui.h});
-            auto middle = projectPixel(matrix, {r.x,1,r.z}, {ui.w,ui.h});
+            auto feet = projectPixel(matrix, {r.x, 0, r.z}, {ui.w, ui.h});
+            auto head = projectPixel(matrix, {r.x, 1.9f, r.z}, {ui.w, ui.h});
+            auto shoulder =
+                projectPixel(matrix, {r.x + .36f * std::cos(yaw), 1, r.z - .36f * std::sin(yaw)}, {ui.w, ui.h});
+            auto middle = projectPixel(matrix, {r.x, 1, r.z}, {ui.w, ui.h});
             if (!feet || !head || !middle || !shoulder) continue;
-            float radius = glm::distance(*middle,*shoulder);
-            if (std::abs(ui.mouse.x-middle->x) < radius && ui.mouse.y >= head->y-radius*.65f &&
-                ui.mouse.y <= feet->y+radius*.65f) {
+            float radius = glm::distance(*middle, *shoulder);
+            if (std::abs(ui.mouse.x - middle->x) < radius && ui.mouse.y >= head->y - radius * .65f &&
+                ui.mouse.y <= feet->y + radius * .65f) {
                 ui.pointing = true;
                 if (in.press) socialTarget = i;
                 return;
             }
         }
     }
-    auto [p,direction] = pointerRay(matrix, ui.mouse, {ui.w,ui.h});
+    auto [p, direction] = pointerRay(matrix, ui.mouse, {ui.w, ui.h});
     const Object* selected = nullptr;
     if (cloneMode || !scene.building || (!movingItem && tool == Tool::Sell) || (movingItem && !moveFrom))
         selected = pickObject(game.house, p, direction);
@@ -878,7 +882,7 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         ui.text(notice, ui.w / 2, top + 21, 19, paper, Font::Bold, .5f);
     }
     if (ui.clicked && !builtThisFrame) play("pop");
-    renderer.draw(mesh, ui.vertices, matrix, sky, shot);
+    renderer.draw(mesh, ui.vertices, matrix, sky, sceneLighting(game, scene, matrix), shot);
 }
 
 } // namespace toon

@@ -30,6 +30,7 @@ struct SceneOptions {
     bool imported(int i, int selected) const { return customModels[i] || (i == selected && customModel); }
 };
 
+Lighting sceneLighting(const Game&, const SceneOptions&, const glm::mat4&);
 glm::vec3 skinColor(int index);
 glm::vec3 hairColor(int index);
 glm::vec3 outfitColor(int index);

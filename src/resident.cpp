@@ -225,10 +225,6 @@ bool ResidentModels::available(bool female) const {
 
 void ResidentModels::draw(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& options) const {
     if (!options.creator && game.size() <= 0) return;
-    const float hour = options.previewHour >= 0 ? options.previewHour : float(game.minute) / 60;
-    const float sun = options.creator ? 1.f : std::clamp(std::min(hour - 5, 20 - hour) * .5f, 0.f, 1.f);
-    const glm::vec4 tint = glm::mix(glm::vec4(.56f, .64f, .79f, 1), glm::vec4(1), sun);
-
     // Keep the same resident indices as drawScene, even when focus moves to a built-in character.
     for (int i = 0; i < game.count(); ++i) {
         const auto& resident = game.member(i);
@@ -255,7 +251,7 @@ void ResidentModels::draw(std::vector<Vertex>& vertices, const Game& game, const
             }
             v.pos = origin + rotation * v.pos;
             v.normal = rotation * v.normal;
-            v.color *= tint;
+            v.surface = Surface::Cloth;
             vertices.push_back(v);
         }
     }

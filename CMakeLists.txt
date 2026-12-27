@@ -39,12 +39,12 @@ FetchContent_Declare(tinygltf_src GIT_REPOSITORY https://github.com/syoyo/tinygl
     GIT_TAG 14ba27113ebd507ebeb7cba8ecaeab8df3921b27 SOURCE_SUBDIR headers_only)
 FetchContent_MakeAvailable(glfw glm stb tinygltf_src)
 
-foreach(stage IN ITEMS vert frag)
-  set(input "${CMAKE_CURRENT_SOURCE_DIR}/shaders/toon.${stage}")
-  set(output "${CMAKE_CURRENT_BINARY_DIR}/shaders/toon.${stage}.spv")
+foreach(stage IN ITEMS toon.vert toon.frag ui.frag post.vert post.frag shadow.frag)
+  set(input "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${stage}")
+  set(output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${stage}.spv")
   add_custom_command(OUTPUT "${output}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-    COMMAND Vulkan::glslc "${input}" -o "${output}" DEPENDS "${input}" VERBATIM)
+    COMMAND Vulkan::glslc "${input}" -o "${output}" DEPENDS "${input}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/frame.glsl" VERBATIM)
   list(APPEND shaders "${output}")
 endforeach()
 

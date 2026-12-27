@@ -28,10 +28,10 @@ void App::smoke(const fs::path& directory) {
         if (!value) throw std::runtime_error("UI smoke test failed on line " + to_string(line.line()));
     };
     auto worldClick = [&](glm::vec3 pos, bool down = true, bool up = true) {
-        auto pixel = projectPixel(matrix, pos, {w,h});
+        auto pixel = projectPixel(matrix, pos, {w, h});
         require(pixel.has_value());
-        auto ray = pointerRay(matrix, *pixel, {w,h});
-        require(glm::length(glm::cross(pos-ray.start, glm::normalize(ray.delta))) < .002f);
+        auto ray = pointerRay(matrix, *pixel, {w, h});
+        require(glm::length(glm::cross(pos - ray.start, glm::normalize(ray.delta))) < .002f);
         Input event;
         event.mouse = *pixel;
         event.press = down;
@@ -169,6 +169,12 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Live);
     zoom = 1.32f;
     capture("live");
+    for (int hour : {12, 17, 21}) {
+        const auto old = game.minute;
+        game.minute = 60 * hour;
+        capture(hour == 12 ? "noon" : hour == 17 ? "golden" : "evening");
+        game.minute = old;
+    }
     click(cx + 435, ui.h - 94);
     require(dialog == Dialog::Jobs);
     capture("careers");

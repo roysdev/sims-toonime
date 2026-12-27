@@ -1,65 +1,114 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+layout(binding=0) uniform sampler2D images[12];
+layout(binding=2) uniform sampler2D shadowMap;
+layout(location=0) in vec3 worldNormal;
+layout(location=1) in vec4 tint;
+layout(location=2) in vec2 texCoord;
+layout(location=3) flat in int slot;
+layout(location=4) in vec3 world;
+layout(location=5) flat in uint surface;
+layout(location=0) out vec4 outColor;
+const float PI=3.14159265;
 
-layout(constant_id = 0) const bool srgbAttachment = false;
-layout(set = 0, binding = 0) uniform sampler2D images[12];
-layout(location = 0) in vec3 worldNormal;
-layout(location = 1) in vec4 tint;
-layout(location = 2) in vec2 texCoord;
-layout(location = 3) flat in int slot;
-layout(location = 0) out vec4 outColor;
-
-// Minified text needs coverage over a screen pixel. Keep samples within the atlas's
-// three-texel gutter so nearby letters never leak in through coarse mip levels.
-vec4 glyph() {
-    vec2 texel = 1.0 / vec2(textureSize(images[1], 0));
-    vec2 footprint = min(fwidth(texCoord), 6.0 * texel);
-    if (all(lessThanEqual(footprint, 1.25 * texel))) return textureLod(images[1], texCoord, 0.0);
-    float coverage = 0.0;
-    for (int y = -3; y <= 3; y += 2)
-        for (int x = -3; x <= 3; x += 2)
-            coverage += textureLod(images[1], texCoord + vec2(x, y) * footprint / 8.0, 0.0).a;
-    return vec4(1.0, 1.0, 1.0, coverage / 16.0);
-}
-
-// Constant sampler indices keep the pipeline usable on Vulkan 1.0 devices.
-vec4 material() {
-    switch (slot) {
-        case 1: return glyph();
-        case 2: return texture(images[2], texCoord);
-        case 3: return texture(images[3], texCoord);
-        case 4: return texture(images[4], texCoord);
-        case 5: return texture(images[5], texCoord);
-        case 6: return texture(images[6], texCoord);
-        case 7: return texture(images[7], texCoord, -0.35);
-        case 8: return texture(images[8], texCoord, -0.45);
-        case 9: return texture(images[9], texCoord, -0.45);
-        case 10: return texture(images[10], texCoord, -0.45);
-        case 11: return texture(images[11], texCoord, -0.45);
-        default: return vec4(1.0);
+vec4 sampleMap(int index) {
+    switch(index) {
+        case 1: return texture(images[1],texCoord);
+        case 2: return texture(images[2],texCoord);
+        case 3: return texture(images[3],texCoord);
+        case 4: return texture(images[4],texCoord);
+        case 5: return texture(images[5],texCoord);
+        case 6: return texture(images[6],texCoord);
+        case 7: return texture(images[7],texCoord);
+        case 8: return texture(images[8],texCoord);
+        case 9: return texture(images[9],texCoord);
+        case 10: return texture(images[10],texCoord);
+        case 11: return texture(images[11],texCoord);
+        default: return vec4(1);
     }
 }
 
-vec3 celLight(vec3 normal, vec3 base) {
-    vec3 sun = normalize(vec3(-0.43, 0.84, 0.32));
-    float light = dot(normal, sun);
-    // A narrow penumbra smooths jaggies along the two band boundaries.
-    float edge = clamp(fwidth(light), 0.012, 0.045);
-    float fill = smoothstep(-0.13 - edge, -0.13 + edge, light);
-    float day = smoothstep(0.55 - edge, 0.55 + edge, light);
-    vec3 shade = mix(vec3(0.67, 0.72, 0.86), vec3(0.89, 0.91, 0.97), fill);
-    shade = mix(shade, vec3(1.045, 1.02, 0.985), day);
-    float luma = dot(base, vec3(0.2126, 0.7152, 0.0722));
-    return clamp(mix(vec3(luma), base, 1.065) * shade + (1.0 - fill) * vec3(0.035, 0.023, 0.046), 0.0, 1.0);
+vec3 linearColor(vec3 c) {
+    return mix(pow(max((c+.055)/1.055,vec3(0)),vec3(2.4)),c/12.92,lessThan(c,vec3(.04045)));
+}
+
+float visibility(vec3 n) {
+    vec3 q=(frame.lightMatrix*vec4(world+n*.009,1)).xyz;
+    vec2 uv=q.xy*.5+.5;
+    vec2 texel=1./vec2(textureSize(shadowMap,0));
+    if (max(abs(q.x),abs(q.y))>.997 || q.z<0. || q.z>1.) return 1.;
+    float total=0.;
+    for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++)
+        total+=step(q.z-.00007,texture(shadowMap,uv+vec2(x,y)*texel).r);
+    return total/9.;
+}
+
+vec3 mappedNormal(vec3 n,int index) {
+    if(index==0) return n;
+    vec3 dx=dFdx(world), dy=dFdy(world);
+    vec2 a=dFdx(texCoord), b=dFdy(texCoord);
+    float det=a.x*b.y-b.x*a.y;
+    if(abs(det)<1e-10) return n;
+    vec3 tangent=(dx*b.y-dy*a.y)/det;
+    tangent-=n*dot(tangent,n);
+    if(dot(tangent,tangent)<1e-9) return n;
+    tangent=normalize(tangent);
+    vec3 bitangent=cross(n,tangent)*sign(dot(cross(dx,dy),n)*det);
+    vec2 slope=(sampleMap(index).xy*2.-1.)*mix(1.,.15,frame.cartoon.x);
+    return normalize(n+tangent*slope.x+bitangent*slope.y);
+}
+
+// Cartoon Open World's diffuse ramp, GGX lobe, glint compression and lit rim.
+vec3 direct(vec3 l,vec3 n,vec3 v,vec3 base,float metal,float rough) {
+    float nl=max(dot(n,l),0.), nv=max(dot(n,v),.001);
+    vec3 h=normalize(l+v);
+    float nh=max(dot(n,h),0.);
+    float a2=pow(rough,4.);
+    float k=(rough+1.)*(rough+1.)/8.;
+    float D=a2/(PI*pow(nh*nh*(a2-1.)+1.,2.));
+    float G=nl*nv/((nl*(1.-k)+k)*(nv*(1.-k)+k));
+    vec3 f0=mix(vec3(surface==COAT?.07:.04),base,metal);
+    vec3 F=f0+(1.-f0)*pow(1.-clamp(dot(h,v),0.,1.),5.);
+    vec3 spec=D*G*F/max(4.*nv,.0001);
+    float cel=frame.cartoon.x,width=frame.cartoon.y;
+    float band=.055*smoothstep(0.,.1,nl)+.78*smoothstep(.32-width,.32+width,nl);
+    vec3 diffuse=(1.-F)*(1.-metal)*base/PI*mix(nl,band,cel);
+    float rim=(1.-smoothstep(.09,.22,nv))*smoothstep(.08,.35,nl)*(1.-smoothstep(.65,.93,abs(n.y)));
+    vec3 edge=vec3(1.,.86,.6)*rim*cel*frame.cartoon.w*(1.-metal)/PI;
+    float peak=max(spec.x,max(spec.y,spec.z));
+    float matte=.9*cel*(1.-metal)*smoothstep(.18,.38,rough);
+    if(surface==COAT) matte*=.1;
+    spec=mix(spec,spec*(.14*smoothstep(.045,.065,peak)/max(peak,.001)),matte);
+    if(surface==CLOTH) spec+=.12*sqrt(base)*pow(1.-nv,4.)*nl;
+    if(surface==SKIN) diffuse+=vec3(.09,.028,.016)*base*max(-dot(n,l),0.);
+    return diffuse+spec+edge;
 }
 
 void main() {
-    vec4 color = tint * material();
-    if (dot(worldNormal, worldNormal) > 0.0001)
-        color.rgb = celLight(normalize(worldNormal), color.rgb);
-    if (color.a < 0.002) discard;
-    if (srgbAttachment) {
-        color.rgb = mix(pow((color.rgb + 0.055) / 1.055, vec3(2.4)),
-                        color.rgb / 12.92, lessThanEqual(color.rgb, vec3(0.04045)));
+    Material mat=frame.materials[surface];
+    vec4 tex=sampleMap(slot);
+    float alpha=tint.a*tex.a;
+    if(alpha<max(.002,float(mat.maps.w)*.001)) discard;
+    vec3 base=linearColor(tint.rgb)*linearColor(tex.rgb);
+    vec3 n=dot(worldNormal,worldNormal)>.00001?normalize(worldNormal):vec3(0,1,0);
+    n=mappedNormal(n,mat.maps.x);
+    vec3 orm=sampleMap(mat.maps.y).rgb;
+    float rough=clamp(mat.factors.x*orm.g,.09,1.);
+    float metal=mat.factors.y*orm.b;
+    vec3 v=normalize(frame.eye.xyz-world);
+    float shade=visibility(n);
+    float cool=frame.cartoon.x*frame.cartoon.z*frame.sun.w;
+    vec3 fill=frame.ambient.rgb*mix(vec3(1),vec3(1.85,1.3,2.65),cool*(1.-.75*shade));
+    vec3 sky=mix(vec3(.25,.2,.18),vec3(.66,.81,1.),.5+.5*reflect(-v,n).y);
+    vec3 light=(base*(1.-metal)*fill*(.86+.14*n.y)+sky*mix(vec3(.04),base,metal)*(1.-.55*rough))*
+               mix(1.,orm.r,mat.factors.z);
+    light+=direct(frame.sun.xyz,n,v,base,metal,rough)*frame.key.rgb*shade;
+    for(int i=0;i<int(frame.settings.w);++i) {
+        vec3 d=frame.lamps[i].xyz-world;
+        float attenuation=frame.lamps[i].w/(.35+dot(d,d));
+        light+=direct(normalize(d),n,v,base,metal,rough)*vec3(2.4,1.45,.68)*attenuation;
     }
-    outColor = color;
+    light+=mat.factors.w*base*linearColor(sampleMap(mat.maps.z).rgb);
+    outColor=vec4(max(light,vec3(0)),alpha);
 }

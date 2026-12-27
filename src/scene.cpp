@@ -2,6 +2,7 @@
 #include "layout.hpp"
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/mat3x3.hpp>
 #include <algorithm>
 #include <array>
@@ -41,13 +42,14 @@ struct Mesh {
     glm::mat3 axes{1};
     V tint{1};
     float alpha = 1;
+    Surface surface = Surface::Standard;
 
     Mesh local(V p, const glm::mat3& r = glm::mat3(1)) const {
-        return {out, origin + axes * p, axes * r, tint, alpha};
+        return {out, origin + axes * p, axes * r, tint, alpha, surface};
     }
 
     Vertex vertex(V p, V color, V n) const {
-        return {origin + axes * p, axes * n, {color * tint, alpha}, {0, 0}, 0};
+        return {origin + axes * p, axes * n, {color * tint, alpha}, {0, 0}, 0, surface};
     }
 
     void tri(V a, V b, V c, V color, V n = V(0)) const {
@@ -134,10 +136,10 @@ struct Mesh {
         local(a, {x, y, glm::cross(x, y)}).ring({}, radius, radius, color, 7, glm::length(b - a), topScale);
     }
 
-    void shade(V p, float rx, float rz, float opacity = .24f) const {
-        Mesh shadow = *this;
-        shadow.alpha *= opacity;
-        shadow.ring(p, rx, rz, rgb(0x303653));
+    Mesh coated(Surface type) const {
+        Mesh copy = *this;
+        copy.surface = type;
+        return copy;
     }
 };
 } // namespace
@@ -591,9 +593,9 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
     }
     case Tool::Lamp:
         m.ring({}, .237f, .237f, wood, 12, .075f);
-        m.ring({}, .029f, .029f, gold, 8, 1.54f);
-        m.puff({0, 1.268f, 0}, V(.113f), white);
-        m.ring({0, 1.253f, 0}, .377f, .377f, rgb(0xffd477), 14, .398f, .62f);
+        m.coated(Surface::Metal).ring({}, .029f, .029f, gold, 8, 1.54f);
+        m.coated(Surface::Emissive).puff({0, 1.268f, 0}, V(.113f), white);
+        m.coated(Surface::Emissive).ring({0, 1.253f, 0}, .377f, .377f, rgb(0xffd477), 14, .398f, .62f);
         m.ring({0, 1.24f, 0}, .382f, .382f, coral, 14, .042f);
         break;
     case Tool::Bookcase:
@@ -828,9 +830,6 @@ struct Scatter {
 };
 
 void tree(Mesh m, const Palette& p, float k, bool pine) {
-    m.shade({.58f * k, -.033f, -.424f * k}, 1.22f * k, 1.02f * k, .17f);
-    m.shade({.37f * k, -.031f, -.224f * k}, .97f * k, .813f * k, .144f);
-    m.shade({0, -.029f, 0}, .46f * k, .37f * k);
     m.ring({0, -.046f, 0}, .164f * k, .164f * k, wood * .8f, 7, 1.88f * k, .58f);
     if (pine) {
         for (int j = 0; j < 3; ++j) {
@@ -938,7 +937,6 @@ void neighborhood(Mesh m, const Game& game, float time, bool night) {
     for (int i = 0; i < 74; ++i) {
         float a = rng.unit() * (n + 1), b = -.384f - rng.unit() * 1.617f;
         Mesh flower = m.local(i % 2 ? V{a, 0, b} : V{b, 0, a});
-        flower.shade({.041f, -.045f, -.042f}, .187f, .145f, .16f);
         flower.puff({0, .014f, 0}, {.18f, .099f, .147f}, rgb(0x65ad63), 5, 2);
         flower.puff({.068f, .093f, 0}, {.116f, .109f, .104f}, i % 3 ? cream : gold, 5, 2);
     }
@@ -991,7 +989,6 @@ void neighborhood(Mesh m, const Game& game, float time, bool night) {
     for (int j = 0; j < 11; ++j) {
         float x = j % 2 ? n + .29f : -1.28f;
         float z = j % 2 ? j * .807f : n - j * .817f;
-        m.shade({x + .135f, -.041f, z - .138f}, .456f, .532f);
         for (int i = 0; i < 5; ++i)
             m.puff({x + .123f * std::sin(i * 2.f), .171f + .076f * std::cos(i * 2.f), z - .403f + .2f * i},
                    {.279f, .247f, .304f}, glm::mix(rgb(0x48815d), rgb(0x92ac69), i * .162f), 7);
@@ -1196,7 +1193,6 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
     for (Wall w : g.house.walls) {
         Mesh frame = atWall(m, w);
         bool low = cutawayWall(w, g.house, view);
-        frame.shade({0, .018f, 0}, w.length * .57f, .186f, .18f);
         auto first = m.out.size();
         wall(frame, w.type, low && !view.fullWalls, night, w.finish);
         if (w.length != 1.f) reshape(frame, first, {w.length, 1, 1});
@@ -1206,8 +1202,6 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
         Mesh model = atObject(m, item);
         auto d = objectSize(item.type);
         if (!view.building && (item.type == Tool::Bed || item.type == Tool::Sofa)) runner(model, g.house, item);
-        model.shade({.114f, .008f, -.085f}, d.x * .64f, d.z * .64f, .18f);
-        model.shade({0, .012f, 0}, d.x * .55f, d.z * .55f, .19f);
         bool occupied = false;
         if (item.type == Tool::Shower && !view.building)
             for (int i = 0; i < g.count(); ++i)
@@ -1367,6 +1361,49 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
     }
 }
 
+Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::mat4& matrix) {
+    Lighting light;
+    light.inverseViewProjection = glm::inverse(matrix);
+    const bool studio = view.creator || game.size() <= 0;
+    const float hour = studio ? 10.f : view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
+    float daylight = glm::smoothstep(5.f, 7.f, hour) * (1.f - glm::smoothstep(17.7f, 20.f, hour));
+    float angle = (hour - 5.75f) * pi / 13.5f;
+    float warmth = 1.f - glm::smoothstep(.18f, .80f, std::sin(angle));
+    V sun = glm::normalize(V(-std::cos(angle), std::max(.22f, std::sin(angle)), .44f));
+    if (studio) sun = glm::normalize(V(-.46f, .66f, .84f));
+    light.eye = {studio ? V(0, 2, 8) : view.eye, studio ? 1.f : 0.f};
+    light.sun = {sun, daylight};
+    light.ambient = {glm::mix(V(.14f, .17f, .35f), V(.52f, .54f, .60f), daylight), warmth};
+    light.key = {
+        glm::mix(V(.23f, .27f, .52f), glm::mix(V(2.36f, 2.21f, 2.f), V(2.85f, 1.62f, .78f), warmth), daylight),
+        1.f};
+    light.settings.y = 1.12f + .24f * (1.f - daylight);
+    light.settings.z = view.seconds;
+    float radius = studio ? 2.4f : game.size() * .78f + 5.f;
+    V center = studio ? V(0, 1, 0) : V(game.size() * .5f, 1, game.size() * .5f);
+    light.lightMatrix =
+        glm::ortho(-radius, radius, -radius, radius, .1f, 100.f) * glm::lookAt(center + sun * 45.f, center, up);
+    if (!studio)
+        for (const auto& obj : game.house.objects) {
+            if (obj.type != Tool::Lamp || light.settings.w >= light.lamps.size()) continue;
+            auto p = centerOf(obj);
+            light.lamps[int(light.settings.w++)] = {p.x, 1.42f, p.z, .25f + 3.8f * (1.f - daylight)};
+        }
+    auto set = [&](Surface id, float rough, float metal = 0.f, float emission = 0.f) {
+        light.materials[unsigned(id)].factors = {rough, metal, 1, emission};
+    };
+    set(Surface::Skin, .67f);
+    set(Surface::Cloth, .94f);
+    set(Surface::Clearcoat, .28f);
+    set(Surface::Oak, .54f);
+    set(Surface::Metal, .24f, .91f);
+    set(Surface::Ceramic, .31f);
+    set(Surface::Emissive, .52f, 0, .27f + 2.f * (1.f - daylight));
+    set(Surface::Glass, .15f, .23f);
+    set(Surface::Hair, .38f);
+    return light;
+}
+
 void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& view) {
     Mesh m{vertices};
     if (view.creator) {
@@ -1374,7 +1411,6 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
             m.ring({0, -.089f, 0}, .712f, .712f, teal, 48, .078f, 1.04f);
             m.ring({0, -.019f, 0}, .749f, .749f, cream, 48, .018f);
             m.ring({0, 0, 0}, .684f, .684f, rgb(0xd2f3da), 48);
-            m.shade({0, .002f, 0}, .381f, .193f);
         }
         if (!view.customModel) resident(m.local({}, yaw(view.creatorYaw)), game.person, view.seconds, false);
         return;
@@ -1382,8 +1418,7 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
     if (game.size() <= 0) return;
     float hour = view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
     bool night = hour < 6.f || hour >= 19.f;
-    float sun = std::clamp(std::min(hour - 5.f, 20.f - hour) * .5f, 0.f, 1.f);
-    m.tint = glm::mix(V{.56f, .64f, .79f}, V(1), sun);
+
     neighborhood(m, game, view.seconds, night);
     lot(m, game, view, night);
     highlight({vertices}, game, view);
@@ -1395,8 +1430,6 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
         bool custom = view.imported(i, game.selected());
         Mesh actor = m.local({float(r.x), .042f, float(r.z)}, yaw(r.yaw));
         const auto* active = custom || view.building ? nullptr : game.activeObject(i);
-        if (!active || active->type == Tool::Plant || active->type == Tool::Fridge)
-            actor.shade({}, .316f, .211f, .32f);
         if (active)
             performActivity(m, actor, *active, r, view);
         else if (!custom)
