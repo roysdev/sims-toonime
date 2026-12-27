@@ -47,7 +47,7 @@ class App {
     bool followResident = false;
     int creatorTab = 0, wallMode = 0, previewTime = 0, category = 0, section = 0, firstTile = 0,
         socialTarget = -1;
-    float pitch = .76f, creatorZoom = 1;
+    float pitch = .60f, previousPitch = .60f, creatorZoom = 1;
     std::string query;
     std::array<bool, int(Tool::Count)> favourites{};
     std::array<std::vector<Vertex>, int(Tool::Count)> thumbnails;

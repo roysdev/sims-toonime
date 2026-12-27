@@ -14,6 +14,7 @@ struct SceneOptions {
     bool creator = false;
     bool customModel = false;
     float seconds = 0;
+    glm::vec3 eye{}, focus{};
     float cameraYaw = 0.7854f; // radians, looking from +Z at zero
     float creatorYaw = 0;
     std::optional<Cell> hover;

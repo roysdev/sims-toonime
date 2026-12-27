@@ -1327,8 +1327,10 @@ bool cutawayWall(const Wall& w, const House& house, const SceneOptions& view) {
     if (view.lowWalls) return true;
     auto end = wallEnd(w);
     Cell normal{(w.at.z - end.z) / w.length, (end.x - w.at.x) / w.length};
-    float sign =
-        (std::sin(view.cameraYaw) * normal.x + std::cos(view.cameraYaw) * normal.z) > 0 ? .081f : -.081f;
+    const float facing = (view.eye.x - w.at.x) * normal.x + (view.eye.z - w.at.z) * normal.z;
+    const float target = (view.focus.x - w.at.x) * normal.x + (view.focus.z - w.at.z) * normal.z;
+    if (view.eye.y < 4.f) return facing * target < 0;
+    float sign = facing > 0 ? .081f : -.081f;
     Cell behind{(end.x + w.at.x) * .5f - normal.x * sign, (end.z + w.at.z) * .5f - normal.z * sign};
     Cell tile{std::floor(behind.x), std::floor(behind.z)};
     if (std::find(house.floors.begin(), house.floors.end(), tile) != house.floors.end()) return true;

@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "layout.hpp"
+#include "camera.hpp"
 #include <fstream>
 #include <source_location>
 #include <stdexcept>
@@ -27,9 +28,12 @@ void App::smoke(const fs::path& directory) {
         if (!value) throw std::runtime_error("UI smoke test failed on line " + to_string(line.line()));
     };
     auto worldClick = [&](glm::vec3 pos, bool down = true, bool up = true) {
-        auto screenPoint = matrix * glm::vec4(pos, 1);
+        auto pixel = projectPixel(matrix, pos, {w,h});
+        require(pixel.has_value());
+        auto ray = pointerRay(matrix, *pixel, {w,h});
+        require(glm::length(glm::cross(pos-ray.start, glm::normalize(ray.delta))) < .002f);
         Input event;
-        event.mouse = {(screenPoint.x + 1) * w / 2, (screenPoint.y + 1) * h / 2};
+        event.mouse = *pixel;
         event.press = down;
         event.release = up;
         frame(w, h, event, 0);
@@ -80,7 +84,8 @@ void App::smoke(const fs::path& directory) {
     capture("empty");
     worldClick({3.25f, 0, 3.3f}, true, false);
     worldClick({7.45f, 0, 6.9f}, false, true);
-    require(game.house.metric && game.house.walls.size() == 4 && game.funds == 17264);
+    if (!(game.house.metric && game.house.walls.size() == 4 && game.funds == 17264))
+        throw std::runtime_error("Room placement failed, balance " + to_string(game.funds));
     capture("room");
     chooseTool(Tool::Door);
     worldClick({5.13f, 0, 6.9f});
@@ -139,7 +144,7 @@ void App::smoke(const fs::path& directory) {
     orbit.dragging = orbit.orbit = true;
     orbit.delta = {90, 35};
     frame(w, h, orbit, 0);
-    require(yaw < .4f && pitch > .8f);
+    require(yaw < .4f && pitch > .7f);
     Input edge;
     edge.pointerInside = true;
     edge.mouse = {3, h * .5f};
@@ -256,6 +261,7 @@ void App::smoke(const fs::path& directory) {
     capture("chat");
     key(GLFW_KEY_F);
     require(followResident);
+    capture("eye-level");
     pitch = .53f;
     zoom = 3.3f;
     until = 0;
