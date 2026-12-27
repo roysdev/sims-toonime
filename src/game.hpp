@@ -1,0 +1,256 @@
+#pragma once
+
+#include <array>
+#include <deque>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace toon {
+
+struct Lot {
+    const char* name;
+    int size, price;
+};
+struct World {
+    const char* name;
+    const char* description;
+    std::array<Lot, 3> lots;
+};
+extern const std::array<World, 3> worlds;
+
+struct Character {
+    std::string name = "Flor";
+    bool female = true;
+    int skin = 0, hair = 0, outfit = 0; // Palette indices 0..5
+    bool studioModel = false;
+    int hairStyle = 0, outfitStyle = 0, build = 0, face = 0; // Hair 0..3, others 0..2
+    int trait = 0;                                           // Creative, social, active
+};
+
+struct Cell {
+    float x = 0, z = 0;
+    constexpr Cell() = default;
+    template <class X, class Z>
+    constexpr Cell(X xVal, Z zVal) : x(static_cast<float>(xVal)), z(static_cast<float>(zVal)) {}
+    bool operator==(const Cell&) const = default;
+};
+enum class Tool {
+    Room,
+    Wall,
+    Door,
+    Window,
+    Floor,
+    Bed,
+    Fridge,
+    Shower,
+    Sofa,
+    Desk,
+    Plant,
+    Sell,
+    Toilet,
+    Table,
+    Chair,
+    Lamp,
+    Bookcase,
+    Sink,
+    Counter,
+    Dresser,
+    HalfWall,
+    Fence,
+    WallPaint,
+    FloorPaint,
+    Ground,
+    Pool,
+    Tree,
+    Flowers,
+    Curve,
+    Count
+};
+constexpr bool isFurniture(Tool type) {
+    return (type >= Tool::Bed && type <= Tool::Dresser && type != Tool::Sell) || type == Tool::Tree ||
+           type == Tool::Flowers;
+}
+const char* label(Tool tool);
+int price(Tool tool);
+Cell footprint(Tool type, int rotation);
+struct Dimensions {
+    float x, y, z;
+};
+Dimensions objectSize(Tool type);
+
+struct Wall {
+    Cell at;
+    bool alongX;
+    Tool type;
+    int finish = 0;
+    float length = 1, angle = 0;
+}; // Positive direction from grid corner
+struct Object {
+    Cell at;
+    Tool type;
+    int rotation;
+}; // Nominal footprint anchor. Use rotateBy for metric angles.
+struct Region {
+    Cell at;
+    float width, depth;
+    Tool type;
+    int finish;
+};
+struct House {
+    bool metric = false;
+    std::vector<Region> regions;
+    struct Surface {
+        Cell at;
+        Tool type;
+        int finish;
+    };
+    std::vector<Surface> surfaces;
+    int floorFinish(Cell c) const;
+    int groundFinish(Cell c) const;
+    bool poolAt(Cell c) const;
+    std::vector<Cell> floors;
+    std::vector<Wall> walls;
+    std::vector<Object> objects;
+    const Object* objectAt(Cell c) const;
+    const Object* atAnchor(Cell anchor) const;
+    const Wall* wallAt(Cell c, int side) const;
+};
+
+struct Plan {
+    Tool tool = Tool::Room;
+    Cell start{}, end = start; // Inclusive cell bounds. Single placements use start.
+    int rotation = 0;
+    int side = 0; // -Z, +X, +Z, -X. Wall drag follows the starting edge.
+    bool free = false;
+};
+std::vector<Wall> edges(const Plan& plan);
+struct Quote {
+    bool valid;
+    int cost;
+    std::string message;
+}; // Negative cost means refund
+
+struct Career {
+    const char* name;
+    int hours;
+    std::array<int, 3> hourly;
+};
+extern const std::array<Career, 3> careers;
+
+struct Resident {
+    Character person;
+    double x = 0, z = 0;
+    float yaw = 0;                                          // Radians from +Z towards +X
+    float hunger = 85, energy = 90, hygiene = 90, fun = 80; // 100 is satisfied
+    float bladder = 85, social = 80;
+    long long earned = 0;
+    int career = -1, level = 0, shifts = 0; // Level 0..2, promotion every three shifts
+    double workLeft = 0;                    // In-game minutes
+    bool autonomy = false;
+    std::string message;
+    bool moving() const { return !route.empty(); }
+    bool busy() const { return useLeft > 0; }
+    bool socializing() const { return partner >= 0 && busy(); }
+    Tool activity() const { return busy() ? pending : Tool::Count; }
+    double actionLeft() const { return useLeft; }
+    bool working() const { return workLeft > 0; }
+    int hourlyPay() const;
+    int queued() const { return static_cast<int>(queue.size()); }
+    std::string actionName() const;
+    Cell cell() const { return {int(x), int(z)}; }
+
+  private:
+    friend class Game;
+    struct Command {
+        Cell at;
+        int partner = -1;
+        bool joke = false;
+    };
+    std::deque<Command> queue;
+    std::deque<Cell> route;
+    Tool pending = Tool::Count;
+    Cell target{-1, -1};
+    double useLeft = 0, autonomyDelay = 0;
+    int lastShift = 0, partner = -1;
+    bool joking = false;
+    void interrupt();
+};
+
+// The selected resident lives in the base subobject. Indices are stable during play.
+// Use member(i) again after changing selection instead of retaining a reference.
+class Game : public Resident {
+  public:
+    House house;
+    int world = -1, lot = -1, funds = 20000;
+    int day = 1, speed = 1;
+    double minute = 480;
+    int count() const { return residents; }
+    int selected() const { return focus; }
+    Resident& member(int i);
+    const Resident& member(int i) const;
+    bool addResident(const Character& person);
+    bool removeResident(int i);
+    bool select(int i);
+    int friendship(int i) const;
+    bool socialize(int i, bool joke = false);
+    // Start at once if idle, otherwise append to this resident's six waiting actions.
+    bool enqueueSocial(int i, bool joke = false);
+    bool enqueue(Cell c);
+    bool cancelCurrent();
+    bool cancelQueued(int i);
+    std::string queueLabel(int i) const;
+
+    int size() const;
+    bool buy(int worldIndex, int lotIndex);
+    Quote quote(const Plan& plan) const;
+    bool build(const Plan& plan);
+    Quote relocateQuote(Cell source, Cell destination, int rotation) const;
+    bool relocate(Cell source, Cell destination, int rotation);
+    Quote moveFree(Cell source, Plan p, bool commitIt = false);
+    Quote starterQuote(bool furnished = false) const;
+    bool starter(bool furnished = false);
+    bool undo();
+    bool redo();
+    bool canUndo() const { return !past.empty(); }
+    bool canRedo() const { return !future.empty(); }
+    bool interact(Cell c); // Walk or use an object from a reachable adjacent cell
+    const Object* activeObject(int i) const;
+    const Object* activeObject() const { return activeObject(focus); }
+    bool workedToday() const { return lastShift == day; }
+    bool hire(int index);
+    bool work();
+    void tick(double seconds);
+    bool save(const std::filesystem::path& path);
+    bool load(const std::filesystem::path& path);
+
+  private:
+    struct Edit {
+        House previous;
+        int cost;
+    };
+    std::deque<Edit> past, future;
+    int residents = 1, focus = 0;
+    std::array<Resident, 4> others;
+    std::array<std::array<int, 4>, 4> friends{};
+    bool occupied(Cell c) const;
+    bool reserved(Cell c) const;
+    void resetActions();
+    bool schedule(Command command);
+    void tickResident(double elapsed);
+    Quote evaluate(const Plan& plan, House& next) const;
+    Quote place(Object item, House& next) const;
+    Quote evaluateMove(Cell source, Cell destination, int rotation, House& next) const;
+    Quote evaluateStarter(House& next, bool furnished) const;
+    void commit(House&& next, int cost);
+    bool restore(std::deque<Edit>& from, std::deque<Edit>& to);
+    bool navigate(std::optional<Cell> goal, int partnerIndex = -1, bool joke = false);
+    bool navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke);
+    void arrive();
+    void finishUse();
+    void finishShift();
+    bool valid() const;
+};
+
+} // namespace toon

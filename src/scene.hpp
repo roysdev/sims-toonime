@@ -1,0 +1,41 @@
+#pragma once
+
+#include "game.hpp"
+#include "renderer.hpp"
+
+#include <array>
+#include <optional>
+#include <vector>
+
+namespace toon {
+
+struct SceneOptions {
+    bool building = false;
+    bool creator = false;
+    bool customModel = false;
+    float seconds = 0;
+    float cameraYaw = 0.7854f; // radians, looking from +Z at zero
+    float creatorYaw = 0;
+    std::optional<Cell> hover;
+    std::optional<Plan> preview;
+    bool valid = true;
+    bool lowWalls = false;
+    bool meshOnly = false; // In the creator, omit the pedestal and contact shadow for export.
+    bool fullWalls = false;
+    bool roof = false; // Exterior view. Requires fullWalls.
+    float previewHour = -1;
+    bool hideGrid = false;
+    std::array<bool, 4> customModels{};
+    bool imported(int i, int selected) const { return customModels[i] || (i == selected && customModel); }
+};
+
+glm::vec3 skinColor(int index);
+glm::vec3 hairColor(int index);
+glm::vec3 outfitColor(int index);
+void drawItem(std::vector<Vertex>& vertices, Tool type);
+bool cutawayWall(const Wall& w, const House& house, const SceneOptions& view);
+
+// Appends triangles. In creator mode the resident stands at the world origin.
+void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& options);
+
+} // namespace toon

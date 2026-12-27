@@ -1,0 +1,231 @@
+#include "app.hpp"
+#include <cmath>
+#include <cstdio>
+
+namespace toon {
+using std::to_string;
+namespace {
+const char* actionTitle(Tool item) {
+    switch (item) {
+    case Tool::Bed:
+        return "Sleep";
+    case Tool::Fridge:
+        return "Have a meal";
+    case Tool::Shower:
+        return "Take a shower";
+    case Tool::Desk:
+        return "Draw a sketch";
+    case Tool::Bookcase:
+    case Tool::Lamp:
+        return "Read a story";
+    case Tool::Counter:
+        return "Cook a meal";
+    case Tool::Table:
+        return "Have lunch";
+    case Tool::Chair:
+        return "Take a seat";
+    case Tool::Sofa:
+        return "Relax";
+    case Tool::Plant:
+        return "Water the plant";
+    case Tool::Flowers:
+    case Tool::Tree:
+        return "Enjoy the garden";
+    case Tool::Dresser:
+        return "Change outfit";
+    case Tool::Sink:
+        return "Wash hands";
+    case Tool::Toilet:
+        return "Use toilet";
+    default:
+        return "Go here";
+    }
+}
+} // namespace
+void App::focusPoint(Cell point) {
+    followResident = false;
+    pan = {point.x - game.size() * .5f, point.z - game.size() * .5f};
+    zoom = std::max(zoom, 2.1f);
+}
+void App::actionMenu(const Input& in) {
+    if (dialog != Dialog::None || in.dragging || in.secondary || in.scroll || socialTarget >= 0 || ui.clicked) {
+        contextTarget.reset();
+        return;
+    }
+    const auto target = *contextTarget;
+    const auto* item = game.house.objectAt(target);
+    scene.hover = target;
+    const float x = actionCenter.x, y = actionCenter.y;
+    const bool busy = game.moving() || game.working() || game.busy() || game.queued() > 0;
+    auto option = [&](float dx, float dy, float width, const std::string& title, Style style = Style::Plain,
+                      bool active = true) {
+        Rect button{x + dx - width * .5f, y + dy - 21, width, 42};
+        ui.fill({button.x, button.y + 4, button.w, button.h}, rgb(0x0f383c, .24f), 17);
+        return ui.button(button, title, style, active, 18);
+    };
+    ui.disk(x, y + 4, 39, rgb(0x0f383c, .22f));
+    ui.disk(x, y, 39, paper);
+    portrait(game.person, x, y, 32);
+    std::string title = actionTitle(item ? item->type : Tool::Count);
+    if (option(0, -74, 222, busy ? "Queue   /   " + title : title, Style::Sunny)) {
+        if (game.enqueue(target)) dirty = true;
+        say(game.message);
+    }
+    if (option(-123, 0, 142, "Focus view", Style::Plain)) focusPoint(target);
+    if (option(123, 0, 142, item ? "Move item" : "Build here", Style::Plain)) {
+        focusPoint(target);
+        go(Screen::Build);
+        if (item) {
+            if (!movingItem) toggleMove();
+            moveFrom = item->at;
+            tool = item->type;
+            rotation = item->rotation;
+        } else
+            chooseTool(Tool::Room);
+    }
+    if (busy && !game.working()) {
+        if (option(-78, 72, 149, "Do this now", Style::Filled)) {
+            if (game.interact(target)) dirty = true;
+            say(game.message);
+        }
+        option(78, 72, 134, "Cancel", Style::Dark);
+    } else
+        option(0, 72, 134, "Cancel", Style::Dark);
+    if (in.press) contextTarget.reset();
+}
+void App::liveBar() {
+    float x = ui.w / 2 - 563, y = ui.h - 143;
+    ui.panel({x, y, 1126, 126}, 23);
+    portrait(game.person, x + 49, y + 49, 31);
+    if (ui.hit({x + 15, y + 15, 68, 68})) focusPoint({game.x, game.z});
+    ui.text(game.person.name, x + 93, y + 32, 24, ink, Font::Bold, 0, 140);
+    ui.text(std::array{"Creative", "Social", "Active"}[game.person.trait], x + 93, y + 63, 18, jade,
+            Font::Body);
+    ui.text(game.actionName() + (game.busy() ? "   " + to_string(int(std::ceil(game.actionLeft()))) + "m" : ""),
+            x + 22, y + 100, 19, muted, Font::Bold, 0, 202);
+    auto meter = [&](float xx, float yy, const char* name, float amount) {
+        ui.text(name, xx, yy, 18, ink, Font::Body);
+        ui.fill({xx + 78, yy - 5, 122, 11}, rgb(0xdbe6dd), 6);
+        ui.fill({xx + 78, yy - 5, 1.22f * amount, 11},
+                amount < 30   ? coral
+                : amount < 55 ? gold
+                              : rgb(0x39ac87),
+                6);
+        if (ui.hover({xx, yy - 15, 211, 30})) {
+            ui.fill({xx + 127, yy - 13, 41, 26}, ink, 8);
+            ui.text(to_string(int(amount)), xx + 148, yy, 16, white, Font::Bold, .5f);
+        }
+    };
+    meter(x + 249, y + 28, "Hunger", game.hunger);
+    meter(x + 249, y + 63, "Energy", game.energy);
+    meter(x + 249, y + 98, "Bladder", game.bladder);
+    meter(x + 477, y + 28, "Hygiene", game.hygiene);
+    meter(x + 477, y + 63, "Fun", game.fun);
+    meter(x + 477, y + 98, "Social", game.social);
+    ui.fill({x + 705, y + 15, 2, 96}, mint);
+    std::string job = "No career", detail = "Choose a paid shift", stats = "No earnings yet";
+    if (game.career >= 0) {
+        job = std::string(careers[game.career].name) + "   /   Lv. " + to_string(game.level + 1);
+        detail = "$" + to_string(game.hourlyPay()) + " per hour";
+        stats = game.level < 2 ? to_string(3 - game.shifts % 3) + " shifts to promotion" : "Top level";
+        if (game.working())
+            detail = to_string(int(std::ceil(game.workLeft))) + " min left";
+        else if (game.workedToday())
+            detail = "Next shift tomorrow";
+    }
+    ui.text(job, x + 729, y + 28, 21, ink, Font::Bold, 0, 184);
+    ui.text(detail, x + 729, y + 62, 18, muted, Font::Body, 0, 184);
+    ui.text(stats, x + 729, y + 96, 17, jade, Font::Body, 0, 184);
+    if (ui.button({x + 923, y + 16, 183, 42}, "Careers", Style::Plain, !game.working())) dialog = Dialog::Jobs;
+    if (ui.button({x + 923, y + 68, 183, 42}, game.career < 0 ? "Find a job" : "Start shift", Style::Sunny,
+                  !game.working() && !game.workedToday())) {
+        if (game.career < 0)
+            dialog = Dialog::Jobs;
+        else {
+            if (game.work()) {
+                dirty = true;
+                if (!game.speed) game.speed = 1;
+            }
+            say(game.message);
+        }
+    }
+    ui.panel({ui.w / 2 - 223, 16, 446, 66}, 21);
+    ui.text("Day " + to_string(game.day), ui.w / 2 - 202, 48, 20, muted, Font::Bold, 0, 90);
+    char clock[24];
+    int hour = int(game.minute) / 60;
+    std::snprintf(clock, sizeof(clock), "%d:%02d %s", hour % 12 ? hour % 12 : 12, int(game.minute) % 60,
+                  hour >= 12 ? "PM" : "AM");
+    ui.text(clock, ui.w / 2 - 103, 48, 22, ink, Font::Bold, 0, 107);
+    for (int i = 0; i < 4; ++i) {
+        constexpr const char* speeds[] = {"II", ">", ">>", ">>>"};
+        if (ui.button({ui.w / 2 + 12 + i * 51, 28, 46, 42}, speeds[i],
+                      game.speed == i ? Style::Filled : Style::Plain, true, 19))
+            game.speed = i;
+    }
+    if (ui.button({20, 143, 145, 39}, game.autonomy ? "Auto care on" : "Auto care off",
+                  game.autonomy ? Style::Filled : Style::Glass, true, 17)) {
+        game.autonomy = !game.autonomy;
+        dirty = true;
+        say(game.autonomy ? "Your resident will use furniture when needs are low."
+                          : "You control all activities.");
+    }
+    if (game.count() > 1) {
+        ui.panel({x, y - 81, game.count() * 87.f + 12, 71}, 19);
+        for (int i = 0; i < game.count(); ++i) {
+            Rect chip{x + 6 + 87 * i, y - 76, 85, 61};
+            auto& resident = game.member(i);
+            if (game.selected() == i || ui.hover(chip)) ui.fill(chip, game.selected() == i ? gold : mint, 13);
+            portrait(resident.person, chip.cx(), chip.y + 21, 17);
+            ui.text(resident.person.name, chip.cx(), chip.y + 48, 16, ink, Font::Bold, .5f, 75);
+            if (ui.hit(chip)) selectResident(i);
+        }
+        if (ui.button({x + game.count() * 87 + 21, y - 69, 134, 47}, "Socialize", Style::Glass)) {
+            socialTarget = socialTarget >= 0 ? -1 : (game.selected() + 1) % game.count();
+        }
+    }
+    if (socialTarget >= 0 && socialTarget < game.count()) {
+        float px = ui.w / 2 - 166, py = y - 217;
+        auto& friendResident = game.member(socialTarget);
+        ui.panel({px, py, 332, 126}, 20);
+        portrait(friendResident.person, px + 38, py + 34, 23);
+        ui.text(friendResident.person.name, px + 73, py + 23, 20, ink, Font::Bold, 0, 174);
+        ui.text("Friendship    " + to_string(game.friendship(socialTarget)) + " / 100", px + 73, py + 47, 17,
+                muted);
+        if (ui.button({px + 276, py + 12, 42, 35}, "x")) socialTarget = -1;
+        if (socialTarget >= 0 && game.count() > 2 && ui.button({px + 225, py + 12, 43, 35}, ">")) {
+            do {
+                socialTarget = (socialTarget + 1) % game.count();
+            } while (socialTarget == game.selected());
+        }
+        for (int j = 0; j < 2; ++j)
+            if (socialTarget >= 0 &&
+                ui.button({px + 14 + j * 156, py + 70, 148, 41}, j ? "Tell a joke" : "Chat", Style::Filled,
+                          !friendResident.working())) {
+                if (game.enqueueSocial(socialTarget, j == 1)) {
+                    dirty = true;
+                    socialTarget = -1;
+                }
+                say(game.message);
+            }
+    }
+    if (game.busy() || game.working() || game.moving() || game.queued()) {
+        float top = 194;
+        ui.panel({20, top, 188, 84 + game.queued() * 33.f}, 17);
+        ui.text("ACTIONS", 35, top + 20, 15, muted, Font::Bold);
+        ui.text(game.actionName(), 35, top + 53, 17, jade, Font::Bold, 0, 120);
+        if (!game.working() && ui.button({165, top + 38, 30, 30}, "x", Style::Plain, true, 16)) {
+            dirty |= game.cancelCurrent();
+            say(game.message);
+        }
+        for (int i = 0; i < game.queued(); ++i) {
+            float yy = top + 85 + i * 33;
+            ui.text(game.queueLabel(i), 35, yy, 17, ink, Font::Body, 0, 122);
+            if (ui.button({165, yy - 15, 30, 30}, "x", Style::Plain, true, 16)) {
+                dirty |= game.cancelQueued(i);
+                say(game.message);
+                break;
+            }
+        }
+    }
+}
+} // namespace toon

@@ -1,0 +1,9 @@
+/build*/
+/out/
+.vs/
+.serena/
+*.user
+*.daybloom
+*.daybloom.tmp
+large_assets/sounds/*.dat
+

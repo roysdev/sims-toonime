@@ -1,0 +1,763 @@
+#include "game.hpp"
+#include "layout.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+
+using namespace toon;
+
+namespace {
+
+// Keep the checks active even in a Release build.
+#define CHECK(...)                                                                                             \
+    do {                                                                                                       \
+        if (!(__VA_ARGS__))                                                                                    \
+            throw std::runtime_error("line " + std::to_string(__LINE__) + " failed: " #__VA_ARGS__);           \
+    } while (false)
+
+struct TestSave {
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        ("daybloom-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         ".sav");
+    ~TestSave() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+};
+
+void lots() {
+    for (int w = 0; w < 3; ++w) {
+        for (int l = 0; l < 3; ++l) {
+            Game g;
+            CHECK(g.funds == 20000 && g.size() == 0);
+            CHECK(!g.buy(w, 3) && !g.buy(-1, l) && g.funds == 20000);
+            CHECK(g.buy(w, l));
+            CHECK(g.size() == worlds[w].lots[l].size);
+            CHECK(g.funds == 20000 - worlds[w].lots[l].price);
+            CHECK(!g.buy(w, l) && g.funds == 20000 - worlds[w].lots[l].price);
+        }
+    }
+    Game g;
+    g.person.name = " ";
+    CHECK(!g.buy(0, 0));
+    g.person.name = "Lee";
+    g.funds = 1;
+    CHECK(!g.buy(0, 0) && g.world == -1 && g.funds == 1);
+}
+
+void construction() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    const int starting = g.funds;
+    const Plan room{Tool::Room, {4, 4}, {1, 2}};
+    auto q = g.quote(room);
+    CHECK(q.valid && q.cost == 14 * 60 && g.house.walls.empty());
+    CHECK(g.build(room) && g.funds == starting - q.cost);
+    CHECK(g.house.walls.size() == 14 && g.house.floors.size() == 12);
+    CHECK(!g.build(room));
+    CHECK(!g.build({Tool::Room, {4, 4}, {4, 12}}));
+    CHECK(g.funds == starting - q.cost);
+
+    const Plan other{Tool::Room, {5, 2}, {6, 4}};
+    CHECK(g.quote(other).cost == 7 * 60); // The party wall already exists.
+    CHECK(g.build(other) && g.house.walls.size() == 21);
+    CHECK(g.build({Tool::Door, {5, 3}, {}, 0, 3}));
+    CHECK(g.house.wallAt({4, 3}, 1)->type == Tool::Door);
+    CHECK(!g.build({Tool::Window, {8, 8}, {}, 0, 1}));
+    CHECK(g.build({Tool::Window, {2, 2}, {}, 0, 0}));
+    CHECK(g.house.wallAt({2, 1}, 2)->type == Tool::Window);
+    CHECK(g.build({Tool::Sell, {2, 1}, {}, 0, 2}));
+    CHECK(!g.house.wallAt({2, 2}, 0));
+    CHECK(g.undo() && g.house.wallAt({2, 1}, 2)->type == Tool::Window);
+    CHECK(g.build({Tool::Floor, {10, 11}, {11, 11}}));
+    CHECK(!g.canRedo());
+
+    const Plan wall{Tool::Wall, {8, 4}, {9, 0}, 0, 1};
+    const auto line = edges(wall);
+    CHECK(line.size() == 5 && line.front().at == Cell{9, 0} && !line.front().alongX);
+    CHECK(g.build(wall));
+    CHECK(!g.build({Tool::Bed, {8, 1}})); // Would cross that wall.
+    CHECK(!g.build({Tool::Bed, {11, 1}}));
+    CHECK(!g.build({Tool::Desk, {int(g.x), int(g.z)}}));
+    CHECK(g.build({Tool::Bed, {11, 1}, {}, 1}));
+    CHECK(g.house.objectAt({11, 2})->type == Tool::Bed);
+    CHECK(!g.build({Tool::Sofa, {10, 2}}));
+    CHECK(!g.build({Tool::Wall, {11, 2}, {11, 2}}));
+    const int beforeSale = g.funds;
+    CHECK(g.build({Tool::Sell, {11, 2}}));
+    CHECK(g.funds == beforeSale + price(Tool::Bed) * 4 / 5);
+    CHECK(g.undo() && g.funds == beforeSale && g.house.objectAt({11, 1}));
+    CHECK(g.redo() && !g.house.objectAt({11, 1}));
+}
+
+void historyAndMoney() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    const Plan room{Tool::Room, {0, 0}, {2, 2}};
+    const int cost = g.quote(room).cost;
+    g.funds = cost - 1;
+    CHECK(!g.quote(room).valid && g.quote(room).cost == cost);
+    CHECK(!g.build(room) && !g.canUndo() && g.house.walls.empty() && g.funds == cost - 1);
+    g.funds = cost;
+    CHECK(g.build(room) && g.funds == 0);
+    CHECK(g.undo() && g.funds == cost);
+    --g.funds;
+    CHECK(!g.redo() && g.canRedo() && g.house.walls.empty());
+    CHECK(g.hire(0) && g.work());
+    g.speed = 3;
+    g.tick(careers[0].hours);
+    const int balance = g.funds;
+    CHECK(g.redo() && g.funds == balance - cost);
+    CHECK(g.undo() && g.funds == balance);
+
+    CHECK(g.build({Tool::Desk, {3, 3}}));
+    CHECK(g.undo() && g.interact({3, 3}));
+    g.tick(1);
+    CHECK(!g.redo() && g.canRedo()); // Cannot restore an object under the resident.
+}
+
+void relocation() {
+    Game g;
+    CHECK(g.buy(0, 0) && g.build({Tool::Bed, {3, 2}}));
+    CHECK(g.build({Tool::Plant, {1, 2}}));
+    CHECK(g.build({Tool::Wall, {4, 5}, {4, 5}, 0, 1}));
+    g.funds = 0;
+    CHECK(!g.relocate({4, 2}, {3, 2}, 0));
+    CHECK(!g.relocate({4, 2}, {1, 2}, 0));
+    CHECK(!g.relocate({4, 2}, {11, 3}, 0));
+    CHECK(!g.relocate({4, 2}, {4, 5}, 0)); // Wall crosses the new footprint.
+    CHECK(!g.relocate({4, 2}, {int(g.x), int(g.z)}, 1));
+    CHECK(!g.relocate({4, 2}, {2, 2}, 4));
+    CHECK(!g.relocate({0, 0}, {1, 1}, 0));
+    const auto q = g.relocateQuote({4, 2}, {3, 2}, 1);
+    CHECK(q.valid && q.cost == 0 && g.house.objectAt({4, 2})->rotation == 0);
+    CHECK(g.relocate({4, 2}, {3, 2}, 1)); // Rotate in place from a non-anchor cell.
+    CHECK(!g.house.objectAt({4, 2}) && g.house.objectAt({3, 3})->rotation == 1);
+    CHECK(g.relocate({3, 3}, {3, 3}, 0)); // Move while overlapping the old footprint.
+    CHECK(!g.house.objectAt({3, 2}) && g.house.objectAt({4, 3})->type == Tool::Bed);
+    CHECK(g.undo() && g.house.objectAt({3, 2})->rotation == 1);
+    CHECK(g.undo() && g.house.objectAt({4, 2})->rotation == 0);
+    CHECK(g.redo() && g.redo() && g.house.objectAt({4, 3})->type == Tool::Bed);
+    CHECK(g.funds == 0 && g.house.objects.size() == 2);
+}
+
+void starterHome() {
+    Game empty;
+    CHECK(!empty.starter());
+    for (int i = 0; i < 3; ++i) {
+        Game g;
+        CHECK(g.buy(i, i));
+        const int balance = g.funds;
+        const auto q = g.starterQuote();
+        CHECK(q.valid && q.cost == 5160 && !g.canUndo() && g.house.walls.empty());
+        g.funds = q.cost - 1;
+        CHECK(!g.starter() && g.funds == q.cost - 1 && g.house.floors.empty() && !g.canUndo());
+        g.funds = balance;
+        CHECK(g.starter() && g.funds == balance - q.cost);
+        CHECK(g.house.floors.size() == 56 && g.house.walls.size() == 41 && g.house.objects.size() == 6);
+        CHECK(!g.starter() && g.funds == balance - q.cost);
+        CHECK(g.undo() && g.funds == balance && g.house.objects.empty() && g.house.walls.empty() &&
+              g.house.floors.empty() && !g.canUndo());
+        CHECK(g.redo() && g.funds == balance - q.cost && g.house.objects.size() == 6);
+        for (const auto& item : g.house.objects) {
+            if (item.type == Tool::Fridge) CHECK(item.rotation == 0);
+            CHECK(g.interact(item.at));
+            g.tick(40);
+            CHECK(!g.moving() && !g.busy());
+        }
+    }
+    Game occupied;
+    CHECK(occupied.buy(0, 0) && occupied.interact({2, 3}));
+    occupied.tick(10);
+    CHECK(!occupied.starter() && occupied.house.objects.empty() && !occupied.canUndo());
+    CHECK(occupied.build({Tool::Plant, {0, 0}}) && !occupied.starter());
+}
+
+void movement() {
+    Game g;
+    CHECK(g.buy(2, 2));
+    CHECK(g.build({Tool::Room, {1, 1}, {5, 5}}));
+    CHECK(g.build({Tool::Fridge, {3, 3}}));
+    CHECK(!g.interact({3, 3}) && !g.interact({3, 2}));
+    CHECK(g.build({Tool::Window, {3, 5}, {}, 0, 2}));
+    CHECK(!g.interact({3, 3}));
+    CHECK(g.build({Tool::Door, {3, 5}, {}, 0, 2}));
+    g.hunger = 1;
+    CHECK(g.interact({3, 3}) && g.moving());
+    g.speed = 0;
+    const double z = g.z;
+    g.tick(10);
+    CHECK(g.z == z && g.hunger == 1 && g.minute == 480);
+    g.speed = 1;
+    g.tick(0.1);
+
+    TestSave save;
+    CHECK(g.save(save.path));
+    Game resumed;
+    CHECK(resumed.load(save.path) && resumed.moving());
+    resumed.tick(10);
+    CHECK(!resumed.moving() && resumed.busy() && resumed.hunger < 2);
+    CHECK(std::abs(resumed.x - 3.5) + std::abs(resumed.z - 3.5) == 1);
+    resumed.tick(resumed.actionLeft() / 3);
+    CHECK(!resumed.busy() && resumed.hunger == 100);
+    CHECK(resumed.interact({10, 10}) && resumed.moving());
+    CHECK(resumed.build({Tool::Wall, {7, 7}, {7, 9}}) && !resumed.moving());
+}
+
+void needs() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    g.speed = 3;
+    g.tick(24);
+    CHECK(g.hunger == 0 && g.energy == 0 && g.hygiene == 0 && g.fun < 10);
+    CHECK(g.build({Tool::Bed, {3, 3}}));
+    CHECK(g.interact({4, 3})); // Select the second tile of the bed.
+    g.tick(0.5);
+    CHECK(g.busy() && g.activity() == Tool::Bed && g.energy == 0);
+    g.tick(1.5);
+    CHECK(g.energy > 95);
+    CHECK(g.build({Tool::Shower, {2, 3}}) && g.interact({2, 3}));
+    g.tick(0.5);
+    CHECK(g.hygiene > 95);
+    CHECK(g.build({Tool::Plant, {0, 1}}) && g.interact({0, 1}));
+    g.tick(0.5);
+    CHECK(g.fun > 10 && g.fun < 25);
+    CHECK(g.build({Tool::Sofa, {0, 3}, {}, 1}) && g.interact({0, 4}));
+    g.tick(1);
+    CHECK(g.fun > 55 && g.fun < 75);
+    CHECK(g.build({Tool::Desk, {9, 9}}) && g.interact({9, 9}));
+    g.tick(1);
+    CHECK(g.fun > 95);
+}
+
+void timedActions() {
+    Game g;
+    CHECK(g.buy(0, 0) && g.build({Tool::Fridge, {7, 10}}));
+    g.hunger = 5;
+    CHECK(g.interact({7, 10}) && g.busy() && !g.moving());
+    CHECK(g.activity() == Tool::Fridge && g.actionLeft() == 20);
+    CHECK(g.activeObject()->at == Cell{7, 10} && std::abs(g.yaw - 1.5707963f) < 0.001f);
+    g.tick(2);
+    CHECK(g.hunger < 5 && g.actionLeft() == 14);
+    g.speed = 0;
+    g.tick(100);
+    CHECK(g.actionLeft() == 14);
+    TestSave save;
+    g.autonomy = true;
+    CHECK(g.save(save.path));
+    Game resumed;
+    CHECK(resumed.load(save.path) && resumed.autonomy && resumed.activity() == Tool::Fridge);
+    CHECK(resumed.activeObject()->at == Cell{7, 10} && resumed.actionLeft() == 14);
+    resumed.speed = 3;
+    resumed.tick(0.25);
+    CHECK(!resumed.busy() && !resumed.activeObject() && resumed.hunger > 99);
+    CHECK(!g.relocate({7, 10}, {6, 10}, 0) && g.busy());
+    CHECK(g.relocate({7, 10}, {5, 10}, 0) && !g.busy());
+    CHECK(g.interact({5, 10}) && g.busy() && g.undo() && !g.busy());
+    CHECK(g.interact({7, 10}) && g.interact({3, 4}) && g.moving() && !g.busy());
+    CHECK(g.interact({7, 10}) && g.busy() && g.hire(0) && g.work());
+    CHECK(!g.busy() && !g.moving() && g.working());
+}
+
+void automaticCare() {
+    Game g;
+    CHECK(g.buy(0, 0) && g.build({Tool::Room, {0, 0}, {3, 3}}));
+    CHECK(g.build({Tool::Fridge, {2, 2}}) && g.build({Tool::Shower, {7, 10}}));
+    g.hunger = 1;
+    g.hygiene = 15;
+    g.tick(1);
+    CHECK(!g.busy() && !g.moving()); // Off by default.
+    g.autonomy = true;
+    g.tick(1);
+    CHECK(g.activity() == Tool::Shower && g.actionLeft() == 12); // Fridge inaccessible.
+    g.tick(4);
+    CHECK(g.hygiene == 100 && !g.busy() && !g.moving());
+    CHECK(g.build({Tool::Door, {2, 3}, {}, 0, 2}));
+    g.tick(1);
+    CHECK(!g.busy() && !g.moving()); // Cooldown.
+    g.tick(6);
+    CHECK(g.moving());
+    CHECK(g.interact({11, 11}));
+    g.tick(3);
+    CHECK(g.x == 11.5 && g.z == 11.5 && !g.moving() && !g.busy());
+    g.tick(18);
+    CHECK(g.hunger > 95);
+
+    Game retry;
+    CHECK(retry.buy(0, 0));
+    retry.autonomy = true;
+    retry.hunger = 10;
+    retry.tick(1);
+    CHECK(!retry.moving() && !retry.busy());
+    CHECK(retry.build({Tool::Fridge, {7, 10}}));
+    retry.tick(1);
+    CHECK(!retry.busy()); // Failed searches back off.
+    retry.tick(5);
+    CHECK(retry.busy() && retry.activity() == Tool::Fridge);
+}
+
+void employment() {
+    for (int job = 0; job < 3; ++job) {
+        Game g;
+        CHECK(g.buy(1, 1));
+        CHECK(!g.work() && !g.hire(-1) && !g.hire(3));
+        CHECK(g.hire(job));
+        g.speed = 3;
+        const auto& career = careers[job];
+        for (int i = 0; i < 8; ++i) {
+            CHECK(g.level == std::min(i / 3, 2));
+            const int expected = g.funds + career.hourly[g.level] * career.hours;
+            CHECK(g.work() && !g.work() && !g.hire((job + 1) % 3));
+            CHECK(!g.interact({0, 0}));
+            g.tick(career.hours - 0.5);
+            CHECK(g.workLeft == 30 && g.funds < expected);
+            g.tick(0.5);
+            CHECK(!g.working() && g.funds == expected && g.shifts == i + 1);
+            CHECK(!g.work());
+            g.tick(24 - career.hours);
+            CHECK(g.day == i + 2 && g.minute == 480 && g.funds == expected);
+        }
+        CHECK(g.hire((job + 1) % 3) && g.shifts == 0 && g.level == 0);
+    }
+}
+
+void persistence() {
+    Game g;
+    g.person = {"Lin \"Sunny\" Park", false, 5, 3, 1, true};
+    CHECK(g.buy(2, 0));
+    CHECK(g.build({Tool::Room, {1, 1}, {4, 4}}));
+    CHECK(g.build({Tool::Shower, {1, 1}}));
+    TestSave save;
+    CHECK(g.save(save.path));
+    CHECK(g.hire(1) && g.work());
+    g.speed = 3;
+    g.tick(1.25);
+    CHECK(g.save(save.path)); // Overwrite an existing save.
+    Game resumed;
+    CHECK(resumed.load(save.path));
+    CHECK(resumed.person.name == g.person.name && !resumed.person.female && resumed.person.skin == 5 &&
+          resumed.person.studioModel);
+    CHECK(resumed.world == 2 && resumed.lot == 0 && resumed.house.walls.size() == 16);
+    CHECK(resumed.house.objectAt({1, 1})->type == Tool::Shower);
+    CHECK(resumed.workLeft == g.workLeft && resumed.speed == 3 && !resumed.canUndo());
+    resumed.tick(6);
+    CHECK(resumed.funds == g.funds + careers[1].hours * careers[1].hourly[0]);
+    CHECK(!resumed.work());
+
+    const int before = resumed.funds;
+    std::ofstream(save.path, std::ios::app) << "junk";
+    CHECK(!resumed.load(save.path) && resumed.funds == before);
+    std::ofstream(save.path) << "DAYBLOOM 1\n \"x\" 1 0 0 0\n0 0 1 1 0 1\n1 1 0 1 1 1 1\n"
+                             << "-1 0 0 0 0\n99999999\n";
+    CHECK(!resumed.load(save.path) && resumed.funds == before);
+    std::ofstream(save.path) << "DAYBLOOM 1\n";
+    CHECK(!resumed.load(save.path) && resumed.funds == before);
+    CHECK(resumed.house.objectAt({1, 1}) && resumed.person.name == g.person.name);
+}
+
+void overnightShift() {
+    Game g;
+    CHECK(g.buy(1, 1) && g.hire(2));
+    g.speed = 3;
+    g.tick(15); // 23:00
+    const int balance = g.funds;
+    CHECK(g.work() && g.workedToday());
+    g.tick(2);
+    CHECK(g.day == 2 && !g.workedToday() && !g.work() && g.funds == balance);
+    TestSave save;
+    CHECK(g.save(save.path));
+    Game resumed;
+    CHECK(resumed.load(save.path) && resumed.working());
+    resumed.tick(6);
+    CHECK(resumed.funds == balance + careers[2].hourly[0] * careers[2].hours);
+    CHECK(resumed.work()); // A new day allows a new shift.
+}
+
+void olderSaves() {
+    TestSave save;
+    // V1 had a single character style. V2 added the studio model flag.
+    for (int version = 1; version <= 2; ++version) {
+        std::ofstream(save.path) << "DAYBLOOM " << version << "\n\"Lia\" 1 0 0 0" << (version == 2 ? " 1" : "")
+                                 << "\n0 0 8000 1 600 1\n"
+                                 << "6.5 10.5 0 5 80 80 80\n-1 0 0 0 0\n0\n0\n1\n8 10 6 0\n6 1\n7 10\nEND\n";
+        Game g;
+        CHECK(g.load(save.path) && g.person.studioModel == (version == 2) && g.moving());
+        CHECK(!g.autonomy && !g.busy());
+        g.tick(1);
+        CHECK(g.activity() == Tool::Fridge && g.activeObject()->at == Cell{8, 10});
+    }
+    // A forged action cannot pay out without a reachable item and plausible duration.
+    Game g;
+    for (const auto* action : {"1 0 99 7 10", "1 0 20 0 0", "1 30 10 7 10", "1 0 -1 7 10"}) {
+        std::ofstream(save.path) << "DAYBLOOM 3\n\"Lia\" 1 0 0 0 1\n0 0 8000 1 600 1\n"
+                                 << "6.5 10.5 0 5 80 80 80\n-1 0 0 0 0\n0\n0\n1\n7 10 6 0\n6 0\n"
+                                 << action << "\nEND\n";
+        CHECK(!g.load(save.path) && !g.busy() && g.funds == 20000);
+    }
+}
+
+void expandedHousehold() {
+    Game g;
+    CHECK(g.addResident({"Alex", false, 3, 2, 1, true, 3, 2, 1, 1, 2}));
+    CHECK(g.addResident({"May"}) && g.addResident({"Kai"}));
+    CHECK(!g.addResident({"Fifth"}) && !g.select(4) && g.count() == 4);
+    CHECK(g.select(1) && g.person.name == "Alex" && g.person.hairStyle == 3);
+    CHECK(g.removeResident(2) && g.member(2).person.name == "Kai" && g.count() == 3);
+    CHECK(g.removeResident(2) && g.selected() == 1 && g.person.name == "Alex");
+    CHECK(g.addResident({"May"}) && g.addResident({"Nora"}));
+    CHECK(g.buy(0, 0) && !g.removeResident(1) && !g.addResident({"More"}));
+    CHECK(!g.build({Tool::Lamp, g.member(1).cell()}));
+    CHECK(g.select(0) && g.hire(0) && g.work());
+    CHECK(g.select(1) && g.hire(1) && g.work());
+    CHECK(g.select(2) && g.hire(2) && g.work());
+    CHECK(g.select(3) && !g.socialize(0));
+    const int before = g.funds;
+    g.speed = 3;
+    g.tick(4);
+    CHECK(g.selected() == 3 && g.member(0).earned == 128 && !g.member(0).working());
+    CHECK(g.member(1).working() && g.member(2).working() && g.funds == before + 128);
+    CHECK(g.minute == 720);
+    TestSave save;
+    CHECK(g.save(save.path));
+    Game restored;
+    CHECK(restored.load(save.path) && restored.count() == 4 && restored.selected() == 3);
+    CHECK(restored.member(1).person.hairStyle == 3 && restored.member(1).person.trait == 2);
+    restored.tick(4);
+    CHECK(restored.member(1).earned == 228 && restored.member(2).earned == 360);
+    CHECK(restored.funds == before + 128 + 228 + 360);
+    CHECK(restored.select(0) && !restored.work() && restored.earned == 128);
+}
+
+void friendsAndActions() {
+    Game g;
+    CHECK(g.addResident({"Mika"}) && g.buy(0, 0) && g.select(0));
+    g.social = 5;
+    g.member(1).social = 5;
+    CHECK(g.socialize(1) && g.socializing() && g.queued() == 0);
+    CHECK(g.enqueueSocial(1, true) && g.enqueue({1, 1}) && g.enqueue({10, 11}));
+    CHECK(g.queued() == 3 && g.queueLabel(0) == "Joke with Mika");
+    CHECK(g.cancelQueued(1) && !g.cancelQueued(2));
+    CHECK(g.select(1) && !g.busy() && g.member(0).busy());
+    TestSave save;
+    CHECK(g.save(save.path));
+    Game loaded;
+    CHECK(loaded.load(save.path) && loaded.member(0).queued() == 2);
+    loaded.tick(5);
+    CHECK(loaded.friendship(0) > 0 && loaded.social > 40);
+    loaded.tick(3);
+    CHECK(loaded.friendship(0) == 21 && loaded.member(0).moving());
+    CHECK(loaded.select(0) && loaded.friendship(1) == 21 && loaded.queued() == 0);
+    CHECK(loaded.cancelCurrent() && !loaded.moving() && !loaded.cancelCurrent());
+    CHECK(loaded.interact({0, 0}) && loaded.enqueue({1, 0}));
+    CHECK(loaded.interact({2, 10}) && loaded.queued() == 0);
+    CHECK(loaded.enqueueSocial(1));
+    loaded.tick(15);
+    CHECK(loaded.friendship(1) == 33);
+    CHECK(loaded.save(save.path) && loaded.load(save.path) && loaded.friendship(1) == 33);
+    CHECK(loaded.interact({0, 0}));
+    for (int i = 0; i < 6; ++i)
+        CHECK(loaded.enqueue({i, 1}));
+    CHECK(!loaded.enqueue({7, 1}) && loaded.queued() == 6);
+    loaded.tick(20);
+    CHECK(!loaded.moving() && loaded.queued() == 0 && loaded.cell() == Cell{5, 1});
+}
+
+void furnishedHomes() {
+    for (int index = 0; index < 3; ++index) {
+        Game g;
+        CHECK(g.addResident({"Kai"}) && g.addResident({"Mira"}) && g.addResident({"Sam"}));
+        CHECK(g.buy(index, index));
+        int balance = g.funds;
+        auto q = g.starterQuote(true);
+        CHECK(q.valid && q.cost == 7220 && g.starter(true) && g.funds == balance - q.cost);
+        CHECK(g.undo() && g.house.objects.empty() && g.funds == balance && g.redo());
+        for (int i = 0; i < 4; ++i) {
+            CHECK(g.select(i));
+            g.bladder = 0;
+            const int originalStyle = g.person.outfitStyle;
+            for (const auto& obj : g.house.objects) {
+                CHECK(g.interact(obj.at));
+                g.tick(45);
+                CHECK(!g.busy() && !g.moving());
+                if (obj.type == Tool::Toilet) CHECK(g.bladder > 75);
+            }
+            CHECK(g.person.outfitStyle != (originalStyle));
+            CHECK(g.interact({i, 0}));
+            g.tick(20);
+        }
+    }
+}
+
+void landscaping() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    CHECK(g.build({Tool::Fence, {1, 2}, {4, 2}}));
+    CHECK(g.quote({Tool::HalfWall, {3, 4}, {6, 4}}).cost == 180);
+    CHECK(g.build({Tool::HalfWall, {3, 4}, {6, 4}}));
+    CHECK(!g.build({Tool::Door, {1, 2}}));
+    CHECK(g.build({Tool::WallPaint, {1, 2}, {}, 2, 0}) && g.house.wallAt({1, 2}, 0)->finish == 2);
+    CHECK(!g.build({Tool::FloorPaint, {1, 1}, {2, 2}, 1}));
+    CHECK(g.build({Tool::Floor, {1, 1}, {2, 2}}));
+    CHECK(g.build({Tool::FloorPaint, {1, 1}, {2, 2}, 1}) && g.house.floorFinish({2, 2}) == 1);
+    CHECK(!g.build({Tool::Ground, {1, 1}, {3, 3}, 2}));
+    CHECK(g.build({Tool::Ground, {3, 3}, {5, 5}, 2}) && g.house.groundFinish({4, 4}) == 2);
+    CHECK(!g.build({Tool::Pool, {5, 10}, {7, 10}}));
+    CHECK(g.build({Tool::Pool, {3, 3}, {4, 4}}) && g.house.poolAt({4, 4}));
+    CHECK(!g.build({Tool::Flowers, {3, 3}}) && !g.interact({4, 4}));
+    CHECK(g.undo() && !g.house.poolAt({4, 4}) && g.redo());
+    TestSave save;
+    CHECK(g.save(save.path) && g.load(save.path) && g.house.poolAt({4, 4}));
+    CHECK(g.house.wallAt({1, 2}, 0)->finish == 2 && g.house.floorFinish({2, 2}) == 1);
+    CHECK(g.build({Tool::Sell, {3, 3}}) && !g.house.poolAt({3, 3}));
+    CHECK(g.build({Tool::Tree, {3, 3}}));
+}
+
+void metricConstruction() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    auto near = [](float a, float b) { return std::abs(a - b) < .0001f; };
+    const Plan room{Tool::Room, {1.33, 2.14}, {5.53, 5.74}, 0, 0, true};
+    const int before = g.funds;
+    CHECK(g.quote(room).cost == 936 && g.build(room) && g.house.metric);
+    CHECK(g.house.regions.size() == 1 && g.funds == before - 936);
+    CHECK(near(g.house.regions[0].width, 4.2f) && near(g.house.regions[0].depth, 3.6f));
+    CHECK(!g.build(room));
+    const Plan shared{Tool::Room, {5.53, 2.14}, {8.53, 5.74}, 0, 0, true};
+    CHECK(g.quote(shared).cost == 576 && g.build(shared));
+    CHECK(g.house.walls.size() == 7 && g.undo());
+    const Plan fridge{Tool::Fridge, {2.138, 3.471}, {}, 0, 0, true};
+    CHECK(g.build(fridge));
+    auto* installed = g.house.objectAt(fridge.start);
+    CHECK(installed && near(centerOf(*installed).x, fridge.start.x) &&
+          near(centerOf(*installed).z, fridge.start.z));
+    CHECK(!g.build({Tool::Chair, {2.204, 3.47}, {}, 0, 0, true}));
+    CHECK(!g.interact(fridge.start)); // No opening yet.
+    CHECK(g.build({Tool::Window, {4.1, 5.74}, {}, 0, 0, true}) && !g.interact(fridge.start));
+    CHECK(g.build({Tool::Door, {4.1, 5.74}, {}, 0, 0, true}));
+    CHECK(g.build({Tool::Wall, {7.4, 7.5}, {10.4, 11.5}, 0, 0, true}));
+    const auto& wall = g.house.walls.back();
+    CHECK(near(wall.length, 5) && near(wallEnd(wall).x, 10.4f) && near(wallEnd(wall).z, 11.5f));
+    CHECK(!g.build({Tool::Chair, {8.9, 9.5}, {}, 0, 0, true}));
+    CHECK(g.build({Tool::Pool, {1.25, 7.25}, {2.95, 8.65}, 0, 0, true}) && !g.interact({1.5, 8.2}));
+    CHECK(g.build({Tool::FloorPaint, {1.43, 2.24}, {5.43, 5.64}, 2, 0, true}));
+    g.hunger = 5;
+    CHECK(g.interact(fridge.start));
+    g.tick(.8);
+    TestSave save;
+    CHECK(g.save(save.path));
+    Game resumed;
+    CHECK(resumed.load(save.path) && resumed.house.metric && resumed.moving());
+    CHECK(near(resumed.house.walls.back().length, 5) && resumed.house.regions.size() == 3);
+    resumed.tick(4);
+    CHECK(resumed.activity() == Tool::Fridge && resumed.save(save.path));
+    resumed.tick(7);
+    CHECK(resumed.hunger > 98);
+    CHECK(resumed.interact({4.07, 3.199}));
+    resumed.tick(1);
+    CHECK(near(float(resumed.x), 4.07f) && near(float(resumed.z), 3.199f));
+    resumed.funds = 0;
+    CHECK(!resumed.build({Tool::Lamp, {6.7, 2.15}, {}, 0, 0, true}));
+    const Plan move{Tool::Fridge, {9.217, 1.62}, {}, 1, 0, true};
+    CHECK(resumed.moveFree(fridge.start, move).valid && resumed.house.objectAt(fridge.start));
+    CHECK(resumed.moveFree(fridge.start, move, true).valid && resumed.house.objectAt(move.start));
+    CHECK(resumed.funds == 0 && resumed.undo() && resumed.house.objectAt(fridge.start));
+    CHECK(resumed.redo() && resumed.house.objectAt(move.start)->rotation == 1);
+}
+
+void metricResidents() {
+    Game g;
+    CHECK(g.addResident({"Sana"}) && g.addResident({"Lee"}) && g.buy(0, 0));
+    g.house.metric = true;
+    CHECK(g.starter(true) && g.house.metric);
+    TestSave save;
+    CHECK(g.save(save.path));
+    CHECK(g.select(0) && g.socialize(1) && g.socializing());
+    g.tick(6);
+    CHECK(g.friendship(1) > 0);
+    for (const auto& obj : g.house.objects) {
+        CHECK(g.interact(centerOf(obj)));
+        g.tick(45);
+        CHECK(!g.moving() && !g.busy());
+        CHECK(g.save(save.path));
+    }
+    CHECK(g.load(save.path) && g.house.metric);
+}
+
+void precisionPicking() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    CHECK(g.build({Tool::Lamp, {1, 1}, {}, 0, 0, true}));
+    CHECK(g.build({Tool::Chair, {1.5, 1.5}, {}, 0, 0, true}));
+    // The first lamp's physical center coincides with the second item's anchor.
+    CHECK(g.house.objectAt({1, 1})->type == Tool::Lamp);
+    CHECK(g.house.atAnchor({1, 1})->type == Tool::Chair);
+    CHECK(g.moveFree({1, 1}, {Tool::Chair, {3.66, 4.44}, {}, 1, 0, true}, true).valid);
+    CHECK(g.house.objectAt({3.66, 4.44})->type == Tool::Chair);
+    CHECK(g.house.objectAt({1, 1})->type == Tool::Lamp);
+    CHECK(g.interact({9.5, 6.5}));
+    g.tick(1. / 3);
+    CHECK(std::abs(g.x - 7.1) < .0001 && std::abs(g.z - 9.7) < .0001);
+}
+
+void angledFurniture() {
+    std::array<bool, 24> seen{};
+    for (int step = 0; step < 24; ++step) {
+        const int r = rotateBy(0, step);
+        CHECK(r >= 0 && r < 24 && !seen[r]);
+        seen[r] = true;
+        if (step % 6 == 0) CHECK(r == step / 6);
+        CHECK(rotateBy(r, -step) == 0 && rotateBy(r, 24) == r && rotateBy(rotateBy(r, 1), -1) == r);
+        CHECK(std::abs(rotationRadians(r) - step * std::numbers::pi_v<float> / 12) < .00001f);
+        const Cell span = footprint(Tool::Bed, r);
+        Object obj{{4 - .5f * span.x, 4 - .5f * span.z}, Tool::Bed, r};
+        const float s = std::sin(rotationRadians(r)), c = std::cos(rotationRadians(r));
+        Cell tip{4 + .9f * c, 4 - .9f * s};
+        CHECK(contains(obj, tip) && !contains(obj, {4 + .6f * s, 4 + .6f * c}));
+        CHECK(std::abs(toObjectLocal(obj, tip).x - .9f) < .0001f);
+        CHECK(rotateBy(r, 6) == rotateBy(0, step + 6));
+    }
+    Game g;
+    CHECK(g.buy(0, 0));
+    const int r = rotateBy(0, 3);
+    const auto dim = dimensions(Tool::Bed, r);
+    CHECK(std::abs(dim.x - 2.086f) < .001f && std::abs(dim.x - dim.z) < .0001f);
+    CHECK(!g.build({Tool::Bed, {4, 4}, {}, 24, 0, true}));
+    CHECK(!g.build({Tool::Bed, {.95, 4}, {}, r, 0, true}));
+    CHECK(g.build({Tool::Bed, {4, 4}, {}, r, 0, true}));
+    CHECK(g.house.objectAt({4.6, 3.4}) && !g.house.objectAt({4.7, 4.7}));
+    const auto bed = g.house.objects.front();
+    CHECK(!obstructs(bed, {4.45, 4.8}, {4.92, 4.8}));
+    CHECK(obstructs(bed, {3, 5}, {5, 3}));
+    CHECK(!g.build({Tool::Wall, {3, 5}, {5, 3}, 0, 0, true}));
+    CHECK(g.build({Tool::Wall, {4.45, 4.8}, {4.92, 4.8}, 0, 0, true}) && g.undo());
+    CHECK(!g.build({Tool::Pool, {3.86, 3.86}, {4.14, 4.14}, 0, 0, true}));
+    CHECK(g.build({Tool::Pool, {4.7, 4.7}, {4.95, 4.95}, 0, 0, true}) && g.undo());
+    // Parallel beds with overlapping axis-aligned bounds but a clear 5 cm gap.
+    CHECK(!g.build({Tool::Bed, {4.6, 4.6}, {}, r, 0, true}));
+    CHECK(g.build({Tool::Bed, {4.72, 4.72}, {}, r, 0, true}));
+    CHECK(!furnitureOverlap(g.house.objects[0], g.house.objects[1]));
+    CHECK(g.interact({4, 4}));
+    g.tick(4);
+    CHECK(g.busy() && g.activeObject()->rotation == r);
+    TestSave save;
+    CHECK(g.save(save.path) && g.load(save.path) && g.activeObject()->rotation == r);
+    const int funds = g.funds;
+    CHECK(g.moveFree(g.house.objects[1].at, {Tool::Bed, {7.25, 6.5}, {}, rotateBy(r, 1), 0, true}, true).valid);
+    CHECK(g.funds == funds && g.undo() && g.redo());
+    CHECK(g.house.objectAt({7.25, 6.5})->rotation == rotateBy(r, 1));
+
+    Game walk;
+    CHECK(walk.buy(0, 0) && walk.build({Tool::Bed, {6.5, 6.5}, {}, r, 0, true}));
+    CHECK(walk.interact({6.5, 2.5}));
+    const Object& obstacle = walk.house.objects.front();
+    for (int i = 0; i < 100 && walk.moving(); ++i) {
+        Cell previous{walk.x, walk.z};
+        walk.tick(.05);
+        CHECK(!obstructs(obstacle, previous, {walk.x, walk.z}));
+    }
+    CHECK(!walk.moving() && walk.x == 6.5 && walk.z == 2.5);
+}
+
+void curvedWalls() {
+    CHECK(price(Tool::Curve) == 90 && !isFurniture(Tool::Curve));
+    for (int shape = 0; shape < 4; ++shape) {
+        const Plan arc{Tool::Curve, {4, 6}, {8, 6}, shape, 0, true};
+        const auto spans = freeEdges(arc);
+        CHECK(spans.size() >= 8 && spans.size() % 2 == 0);
+        const auto middle = spans[spans.size() / 2].at;
+        const double rise = shape < 2 ? std::sqrt(8.) - 2. : 2.;
+        CHECK(std::abs(middle.x - 6) < .0001);
+        CHECK(std::abs(middle.z - (6 + (shape % 2 ? rise : -rise))) < .0001);
+        const double expected = shape < 2 ? std::sqrt(2.) * std::numbers::pi : 2 * std::numbers::pi;
+        CHECK(std::abs(arcLength(arc) - expected) < .0001);
+        Cell join = arc.start;
+        for (const Wall& s : spans) {
+            CHECK(s.type == Tool::Wall && std::hypot(s.at.x - join.x, s.at.z - join.z) < .0001);
+            join = wallEnd(s);
+        }
+        CHECK(std::hypot(join.x - arc.end.x, join.z - arc.end.z) < .0001);
+        Game g;
+        CHECK(g.buy(0, 0));
+        const int balance = g.funds;
+        const auto quote = g.quote(arc);
+        CHECK(quote.valid && quote.cost == int(std::ceil(expected * 90)));
+        g.funds = quote.cost - 1;
+        CHECK(!g.build(arc) && g.house.walls.empty() && !g.canUndo());
+        g.funds = balance;
+        CHECK(g.build(arc) && g.house.walls.size() == spans.size() && g.funds == balance - quote.cost);
+        CHECK(!g.build(arc));
+        CHECK(!g.build({Tool::Curve, arc.end, arc.start, shape ^ 1, 0, true}));
+        CHECK(g.undo() && g.house.walls.empty() && g.funds == balance);
+        CHECK(g.redo() && g.house.walls.size() == spans.size() && g.funds == balance - quote.cost);
+        TestSave save;
+        CHECK(g.save(save.path) && g.load(save.path) && g.house.walls.size() == spans.size());
+        CHECK(!g.quote(arc).valid && g.funds == balance - quote.cost);
+    }
+    Game g;
+    CHECK(g.buy(0, 0));
+    // A 2.002 m radius crosses a whole-dollar boundary only when billing the true
+    // arc. Pricing the shorter rendering chords would undercharge this edit by $1.
+    const Plan rounded{Tool::Curve, {4, 6}, {8.004, 6}, 2, 0, true};
+    double chords = 0;
+    for (const auto& wall : freeEdges(rounded))
+        chords += wall.length;
+    CHECK(std::ceil(chords * 90) == 566 && g.quote(rounded).cost == 567);
+    const Plan half{Tool::Curve, {4, 6}, {8, 6}, 2, 0, true};
+    CHECK(g.build({Tool::Curve, {4, 6}, {6, 4}, 0, 0, true}));
+    CHECK(g.quote(half).cost == int(std::ceil(std::numbers::pi * 90)));
+    CHECK(g.build(half) && g.house.walls.size() == freeEdges(half).size());
+    CHECK(!g.build({Tool::Curve, {1, 1}, {8, 1}, 2, 0, true}));         // Bulge outside lot.
+    CHECK(!g.build({Tool::Curve, {4.5, 8.5}, {8.5, 8.5}, 3, 0, true})); // Resident.
+    CHECK(!g.build({Tool::Curve, {1, 1}, {1, 1}, 0, 0, true}));
+
+    Game blocked;
+    CHECK(blocked.buy(0, 0));
+    CHECK(blocked.build({Tool::Chair, {6, 4}, {}, 0, 0, true}));
+    CHECK(!blocked.build(half) && blocked.house.walls.empty() && blocked.undo());
+    CHECK(blocked.build({Tool::Pool, {5.6, 3.8}, {6.4, 4.2}, 0, 0, true}));
+    CHECK(!blocked.build(half) && blocked.house.walls.empty() && blocked.undo());
+    CHECK(blocked.build(half));
+    CHECK(!blocked.build({Tool::Chair, {6, 4}, {}, 0, 0, true}));
+    CHECK(blocked.build({Tool::Curve, {4, 6}, {8, 6}, 3, 0, true}));
+    CHECK(!blocked.interact({6, 6})); // Opposing arcs form a closed boundary.
+}
+
+} // namespace
+
+int main() {
+    try {
+        lots();
+        construction();
+        historyAndMoney();
+        relocation();
+        starterHome();
+        movement();
+        needs();
+        timedActions();
+        automaticCare();
+        employment();
+        persistence();
+        overnightShift();
+        olderSaves();
+        expandedHousehold();
+        friendsAndActions();
+        furnishedHomes();
+        landscaping();
+        metricConstruction();
+        metricResidents();
+        precisionPicking();
+        angledFurniture();
+        curvedWalls();
+        std::cout << "Daybloom gameplay tests passed.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

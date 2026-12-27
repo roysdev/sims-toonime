@@ -1,0 +1,844 @@
+#include "app.hpp"
+#include "layout.hpp"
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#endif
+
+namespace toon {
+namespace fs = std::filesystem;
+using std::to_string;
+namespace {
+std::string cash(int amount) {
+    auto digits = to_string(std::abs(amount));
+    for (int i = int(digits.size()) - 3; i > 0; i -= 3)
+        digits.insert(i, ",");
+    return (amount < 0 ? "+$" : "$") + digits;
+}
+
+constexpr float pi = 3.14159265f;
+} // namespace
+
+App::App(GLFWwindow* w, Renderer& r, fs::path root, fs::path save)
+    : window(w), renderer(r), assets(std::move(root)), savePath(std::move(save)) {
+    ui.init(renderer, assets / "images");
+    models.load(renderer, assets / "models");
+    mesh.reserve(90000);
+}
+void App::play(const char* name) {
+    if (std::string_view(name) == "build") builtThisFrame = true;
+#ifdef _WIN32
+    if (sound)
+        PlaySoundW((assets / "sounds" / (std::string(name) + ".wav")).c_str(), nullptr,
+                   SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+#endif
+}
+void App::say(std::string value) {
+    notice = std::move(value);
+    until = now + 3;
+}
+void App::go(Screen to) {
+    if (to != Screen::Live) followResident = false;
+    drag.reset();
+    chainStart.reset();
+    if (to != Screen::Build) {
+        movingItem = false;
+        moveFrom.reset();
+    }
+    typing = searching = cloneMode = false;
+    socialTarget = -1;
+    dialog = Dialog::None;
+    contextTarget.reset();
+    pickingUp = false;
+    if (to != Screen::Build) query.clear();
+    screen = to;
+    until = 0;
+}
+void App::resetView() {
+    followResident = false;
+    pan = {};
+    yaw = .63f;
+    pitch = .76f;
+    zoom = 1.f;
+}
+void App::closeRequested() {
+    if (playing() && dirty) {
+        glfwSetWindowShouldClose(window, GLFW_FALSE);
+        dialog = Dialog::Pause;
+        drag.reset();
+        say("Save before leaving, or return to the title without saving.");
+    }
+}
+void App::back() {
+    if (dialog != Dialog::None) {
+        dialog = dialog == Dialog::Help || dialog == Dialog::SaveOver ? Dialog::Pause : Dialog::None;
+        return;
+    }
+    if (contextTarget) {
+        contextTarget.reset();
+        return;
+    }
+    if (screen == Screen::Build && (searching || !query.empty())) {
+        query.clear();
+        searching = false;
+        firstTile = 0;
+        return;
+    }
+    if (socialTarget >= 0) {
+        socialTarget = -1;
+        return;
+    }
+    if (cloneMode) {
+        cloneMode = false;
+        return;
+    }
+    if (chainStart) {
+        chainStart.reset();
+        drag.reset();
+        return;
+    }
+    if (drag) {
+        drag.reset();
+        return;
+    }
+    if (screen == Screen::Build && (!movingItem || moveFrom)) {
+        if (movingItem) toggleMove();
+        toggleMove();
+        return;
+    }
+    switch (screen) {
+    case Screen::Gallery:
+    case Screen::Creator:
+        go(Screen::Home);
+        break;
+    case Screen::World:
+        go(Screen::Creator);
+        break;
+    case Screen::Lot:
+        go(Screen::World);
+        break;
+    case Screen::Build:
+    case Screen::Live:
+        dialog = Dialog::Pause;
+        break;
+    default:
+        break;
+    }
+}
+void App::rotateTool(int steps) {
+    if (isFurniture(tool))
+        rotation = rotateBy(rotation, steps);
+    else if (tool == Tool::Curve || tool == Tool::WallPaint || tool == Tool::FloorPaint || tool == Tool::Ground)
+        rotation = (rotation + (steps < 0 ? 3 : 1)) % 4;
+}
+void App::toggleMove() {
+    chainStart.reset();
+    pickingUp = false;
+    drag.reset();
+    moveFrom.reset();
+    movingItem = !movingItem;
+    rotation = 0;
+    if (!movingItem) tool = Tool::Room;
+}
+void App::saveGame() {
+    if (overwrite && fs::exists(savePath)) {
+        dialog = Dialog::SaveOver;
+        return;
+    }
+    if (game.save(savePath)) {
+        dirty = false;
+        overwrite = false;
+    }
+    say(game.message);
+}
+void App::menu() {
+    ui.image(2, {0, 0, ui.w, ui.h});
+    float x = std::max(48.f, ui.w * .072f), y = ui.h * .5f - 262;
+    ui.panel({x, y, 409, 524}, 38, rgb(0xfffcf1, .97f));
+    ui.flower(x + 204, y + 2, 40, jade, gold);
+    ui.text("Daybloom", x + 201, y + 86, 78, ink, Font::Title, .5f, 355);
+    ui.text("A little life of your own", x + 205, y + 140, 24, muted, Font::Body, .5f);
+    auto option = [&](float top, const char* caption, Style s, bool active = true) {
+        return ui.button({x + 42, y + top, 325, 55}, caption, s, active, 24);
+    };
+    if (option(191, "New household", Style::Sunny)) {
+        game = Game{};
+        game.person.outfit = 2;
+        creatorTab = 0;
+        creatorZoom = 1;
+        previewYaw = .22f;
+        world = lot = 0;
+        overwrite = true;
+        go(Screen::Creator);
+    }
+    if (option(257, "Continue", Style::Filled, fs::exists(savePath))) {
+        if (game.load(savePath)) {
+            resetView();
+            dirty = false;
+            overwrite = false;
+            wallMode = section = category = firstTile = previewTime = 0;
+            query.clear();
+            hideGrid = true;
+            collapsed = false;
+            tool = Tool::Room;
+            go(Screen::Live);
+        }
+        say(game.message);
+    }
+    if (option(323, "Concept art", Style::Plain)) {
+        galleryPage = 2;
+        go(Screen::Gallery);
+    }
+    if (ui.button({x + 42, y + 393, 156, 44}, sound ? "Sound on" : "Sound off", Style::Plain)) sound = !sound;
+    if (ui.button({x + 210, y + 393, 157, 44}, "Quit", Style::Plain))
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
+    ui.text("DAYBLOOM     /     EARLY BUILD     0.1", x + 205, y + 480, 16, muted, Font::Bold, .5f);
+}
+void App::gallery() {
+    static constexpr const char* captions[] = {"Moving day", "The three neighborhoods",
+                                               "Residents & first home", "Portrait studies"};
+    const float aspect = galleryPage == 3 ? 2.f : galleryPage == 1 ? 1.5f : 16.f / 9;
+    float w = std::min(ui.w - 100, (ui.h - 149) * aspect);
+    ui.image(galleryPage == 3 ? 7 : galleryPage + 2, {(ui.w - w) / 2, 33, w, w / aspect}, 24);
+    ui.text(captions[galleryPage], ui.w / 2, ui.h - 61, 36, ink, Font::Title, .5f);
+    if (ui.button({46, ui.h - 89, 145, 52}, "<   Back", Style::Glass)) back();
+    if (ui.button({ui.w - 292, ui.h - 89, 115, 52}, "Previous", Style::Glass))
+        galleryPage = (galleryPage + 3) % 4;
+    if (ui.button({ui.w - 166, ui.h - 89, 120, 52}, "Next   >", Style::Filled))
+        galleryPage = (galleryPage + 1) % 4;
+}
+void App::chooseWorld() {
+    const float mid = ui.w / 2, y = ui.h / 2 - 355;
+    ui.text("02    /    FIND A HOME", mid, y + 20, 19, jade, Font::Bold, .5f);
+    ui.text("Choose your world", mid, y + 75, 54, ink, Font::Title, .5f);
+    for (int i = 0; i < 3; ++i) {
+        const auto& place = worlds[i];
+        Rect card{mid - 537 + 365 * i, y + 136, 344, 483};
+        bool hot = ui.hover(card);
+        if (hot) card.y -= 5;
+        ui.panel(card, 27, hot ? gold : paper);
+        ui.image(3, {card.x + 10, card.y + 10, 324, 356}, 20, i / 3.f + .002f, (i + 1) / 3.f - .002f);
+        ui.text(place.name, card.cx(), card.y + 404, 33, ink, Font::Bold, .5f);
+        ui.text(place.description, card.cx(), card.y + 446, 20, hot ? ink : muted, Font::Body, .5f, 312);
+        if (ui.hit(card)) {
+            world = i;
+            lot = 0;
+            go(Screen::Lot);
+        }
+    }
+    if (ui.button({mid - 537, y + 650, 146, 50}, "<   Resident", Style::Glass)) back();
+    ui.text("3 lots per world     /     " + cash(game.funds) + " to get started", mid + 537, y + 674, 22, ink,
+            Font::Body, 1);
+}
+void App::moveIn(bool furnished) {
+    Game next = game;
+    if (!next.buy(world, lot) || (furnished && !next.starter(true))) {
+        say(next.message);
+        return;
+    }
+    game = std::move(next);
+    game.house.metric = true;
+    resetView();
+    dirty = true;
+    wallMode = previewTime = rotation = category = section = 0;
+    hideGrid = true;
+    collapsed = cloneMode = searching = false;
+    query.clear();
+    tool = Tool::Room;
+    go(furnished ? Screen::Live : Screen::Build);
+    say(std::string("Welcome to ") + worlds[world].lots[lot].name + "!");
+}
+
+void App::camera(const Input& in, float dt) {
+    const float size = game.size();
+    auto held = [&](int key) { return glfwGetKey(window, key) == GLFW_PRESS ? 1.f : 0.f; };
+    bool controls = dialog == Dialog::None && !searching;
+    if (controls) {
+        if (!in.ctrl) yaw += (held(GLFW_KEY_E) - held(GLFW_KEY_Q)) * dt * pi / 2;
+        if (in.key(GLFW_KEY_HOME)) resetView();
+        if (in.key(GLFW_KEY_V)) wallMode = (wallMode + 1) % 4;
+        if (in.key(GLFW_KEY_T)) pitch = pitch > 1.35f ? .76f : 1.55f;
+        if (in.orbit) {
+            yaw -= in.delta.x * .2f * pi / 180;
+            pitch = std::clamp(pitch + in.delta.y * .2f * pi / 180, 25.f * pi / 180, 75.f * pi / 180);
+        }
+    }
+    float base = size * (screen == Screen::Build && !collapsed ? 1.53f : 1.30f);
+    float offset = screen == Screen::Build && !collapsed ? -.18f : -.064f;
+    float oldHeight = base / zoom;
+    if (controls && in.scroll && !ui.blocked) zoom *= std::pow(.9f, -in.scroll);
+    zoom = std::clamp(zoom, .62f, 5.f);
+    float height = base / zoom, width = height * ui.w / ui.h;
+    Point right{std::cos(yaw), -std::sin(yaw)}, south{std::sin(yaw), std::cos(yaw)};
+    if (controls) {
+        auto axis = [&](int a, int b) { return std::max(held(a), held(b)); };
+        Point motion{axis(GLFW_KEY_D, GLFW_KEY_RIGHT) - axis(GLFW_KEY_A, GLFW_KEY_LEFT),
+                     (in.ctrl ? 0 : axis(GLFW_KEY_S, GLFW_KEY_DOWN)) - axis(GLFW_KEY_W, GLFW_KEY_UP)};
+        if (in.pointerInside && !in.dragging && !ui.blocked && !contextTarget) {
+            constexpr float edge = 16.f;
+            auto scroll = [&](float pos, float extent) {
+                return std::clamp((pos - extent + edge) / edge, 0.f, 1.f) -
+                       std::clamp((edge - pos) / edge, 0.f, 1.f);
+            };
+            motion.x += scroll(in.mouse.x, ui.w * ui.scale);
+            motion.y += scroll(in.mouse.y, ui.h * ui.scale);
+        }
+        motion *= 12.f * dt / zoom * (in.shift ? 2.5f : 1.f);
+        if (!in.orbit) motion -= in.delta * (height / (ui.scale * ui.h));
+        if (glm::dot(motion, motion) > 0) followResident = false;
+        Point ndc{(ui.mouse.x - ui.w / 2) / ui.h, ui.mouse.y / ui.h - (1 + offset) / 2};
+        motion += ndc * (oldHeight - height);
+        pan += motion.x * right + motion.y * south / std::sin(pitch);
+        if (followResident && !game.working()) {
+            Cell at{game.x, game.z};
+            if (auto item = game.activeObject()) at = centerOf(*item);
+            pan = {at.x - size * .5f, at.z - size * .5f};
+        }
+        pan = glm::clamp(pan, Point(-size * .66f), Point(size * .66f));
+    }
+    glm::vec3 target{size / 2 + pan.x, followResident ? 1.02f : .25f, size / 2 + pan.y};
+    auto eye = target + glm::vec3(south.x, std::tan(pitch), south.y) * (66.f * std::cos(pitch));
+    auto proj = glm::ortho(-width / 2, width / 2, -height / 2, height / 2, .1f, 155.f);
+    proj[1][1] *= -1;
+    proj[3][1] = offset;
+    matrix = proj * glm::lookAt(eye, target, glm::vec3(0, 1, 0));
+    scene.cameraYaw = yaw;
+    scene.lowWalls = wallMode == 1;
+    scene.fullWalls = wallMode >= 2;
+    scene.roof = wallMode == 3;
+    scene.hideGrid = hideGrid;
+    if (screen == Screen::Build && previewTime) scene.previewHour = previewTime == 1 ? 12 : 0;
+    scene.building = screen == Screen::Build;
+}
+namespace {
+// Walk and use clicks hit the visible height of an item, including above the
+// rear edge of a lot. Building still targets the ground plane for precision.
+const Object* pickObject(const House& house, glm::vec3 start, glm::vec3 direction) {
+    const Object* nearest = nullptr;
+    float distance = 1.f;
+    for (const auto& item : house.objects) {
+        auto d = objectSize(item.type);
+        Cell a = toObjectLocal(item, {start.x, start.z});
+        Cell b = toObjectLocal(item, {start.x + direction.x, start.z + direction.z});
+        glm::vec3 local{a.x, start.y, a.z}, ray{b.x - a.x, direction.y, b.z - a.z};
+        glm::vec3 lo{-d.x * .5f, 0, -d.z * .5f}, hi{d.x * .5f, d.y, d.z * .5f};
+        float entry = 0, exit = distance;
+        for (int d = 0; d < 3; ++d) {
+            if (std::abs(ray[d]) < 1e-6f) {
+                if (local[d] < lo[d] || local[d] > hi[d]) exit = -1;
+                continue;
+            }
+            float a = (lo[d] - local[d]) / ray[d], b = (hi[d] - local[d]) / ray[d];
+            entry = std::max(entry, std::min(a, b));
+            exit = std::min(exit, std::max(a, b));
+        }
+        if (entry <= exit) {
+            nearest = &item;
+            distance = entry;
+        }
+    }
+    return nearest;
+}
+// Match the cutaway renderer when pointing at a tall wall. Project the hit
+// back onto the wall centre line, where opening placement is evaluated.
+std::optional<Cell> pickWall(const House& house, const SceneOptions& view, glm::vec3 start, glm::vec3 ray) {
+    std::optional<Cell> result;
+    float nearest = 1;
+    for (auto& wall : house.walls) {
+        auto end = wallEnd(wall);
+        glm::vec2 tangent{end.x - wall.at.x, end.z - wall.at.z}, normal{-tangent.y, tangent.x};
+        glm::vec2 from{start.x - wall.at.x, start.z - wall.at.z}, direction{ray.x, ray.z};
+        float denominator = glm::dot(normal, direction);
+        if (std::abs(denominator) < 1.e-6f) continue;
+        float t = -glm::dot(normal, from) / denominator;
+        if (t < 0 || t > nearest) continue;
+        float along = glm::dot(from + direction * t, tangent) / glm::dot(tangent, tangent);
+        if (along < 0 || along > 1) continue;
+        float y = start.y + t * ray.y;
+        float top = wall.type == Tool::Fence         ? .86f
+                    : cutawayWall(wall, house, view) ? .22f
+                    : wall.type == Tool::HalfWall    ? 1.06f
+                                                     : 2.41f;
+        if (y < 0 || y > top) continue;
+        nearest = t;
+        result = Cell{wall.at.x + along * tangent.x, wall.at.z + along * tangent.y};
+    }
+    return result;
+}
+} // namespace
+
+void App::pick(const Input& in) {
+    if (ui.blocked || in.dragging || dialog != Dialog::None) {
+        if (in.release || in.dragging) pickingUp = false;
+        if (in.release || in.dragging || dialog != Dialog::None) drag.reset();
+        return;
+    }
+    if (!scene.building) {
+        for (int i = 0; i < game.count(); ++i) {
+            if (i == game.selected() || game.member(i).working()) continue;
+            const auto& r = game.member(i);
+            auto pos = matrix * glm::vec4(r.x, 1, r.z, 1);
+            Point center{(pos.x + 1) * ui.w / 2, (pos.y + 1) * ui.h / 2};
+            float h = ui.h * zoom / (game.size() * 1.3f);
+            if (Rect{center.x - .39f * h, center.y - h * .9f, h * .78f, h * 1.8f}.has(ui.mouse)) {
+                ui.pointing = true;
+                if (in.press) socialTarget = i;
+                return;
+            }
+        }
+    }
+    auto inverse = glm::inverse(matrix);
+    glm::vec4 p = inverse * glm::vec4(ui.mouse.x * 2 / ui.w - 1, ui.mouse.y * 2 / ui.h - 1, 0, 1);
+    auto direction = inverse * glm::vec4(0, 0, 1, 0);
+    const Object* selected = nullptr;
+    if (cloneMode || !scene.building || (!movingItem && tool == Tool::Sell) || (movingItem && !moveFrom))
+        selected = pickObject(game.house, p, direction);
+    std::optional<Cell> wallPoint;
+    if (scene.building && !movingItem && !cloneMode &&
+        (tool == Tool::Door || tool == Tool::Window || tool == Tool::WallPaint || tool == Tool::Sell))
+        wallPoint = pickWall(game.house, scene, p, direction);
+    p -= direction * (p.y / direction.y);
+    if (wallPoint) {
+        p.x = wallPoint->x;
+        p.z = wallPoint->z;
+    }
+    if (selected) {
+        auto center = centerOf(*selected);
+        p.x = center.x;
+        p.z = center.z;
+    }
+    if (p.x < -.001f || p.z < -.001f || p.x > game.size() + .001f || p.z > game.size() + .001f) {
+        if (in.release) drag.reset();
+        return;
+    }
+    Cell c{std::clamp(p.x, 0.f, float(game.size())), std::clamp(p.z, 0.f, float(game.size()))};
+    if (!scene.building && !game.house.metric) c = {std::floor(p.x), std::floor(p.z)};
+    scene.hover = c;
+    std::string hint;
+    bool valid = true;
+    if (scene.building && cloneMode) {
+        if (auto obj = game.house.objectAt(c)) {
+            hint = std::string("Clone ") + label(obj->type) + "  " + cash(price(obj->type));
+            ui.pointing = true;
+            if (in.press) {
+                chooseTool(obj->type);
+                rotation = obj->rotation;
+            }
+        }
+    } else if (scene.building && movingItem && !moveFrom) {
+        if (auto obj = game.house.objectAt(c)) {
+            hint = std::string("Move ") + label(obj->type);
+            ui.pointing = true;
+            if (in.press) {
+                moveFrom = obj->at;
+                pickingUp = !in.release;
+                pickupPoint = ui.mouse;
+                tool = obj->type;
+                rotation = obj->rotation;
+            }
+        }
+    } else if (scene.building) {
+        const bool line =
+            tool == Tool::Curve || tool == Tool::Wall || tool == Tool::HalfWall || tool == Tool::Fence;
+        const bool stretch = line || tool == Tool::Room || tool == Tool::Floor || tool == Tool::Ground ||
+                             tool == Tool::Pool || tool == Tool::FloorPaint;
+        if (!in.alt && !wallPoint && tool != Tool::Sell) {
+            if (in.ctrl) {
+                c.x = std::round(c.x * 10) / 10;
+                c.z = std::round(c.z * 10) / 10;
+            } else if (!hideGrid) {
+                float bias = isFurniture(tool) ? .5f : 0;
+                c.x = std::round(c.x - bias) + bias;
+                c.z = std::round(c.z - bias) + bias;
+            } else if (line || tool == Tool::Room) {
+                for (auto& wall : game.house.walls)
+                    for (Cell pt : {wall.at, wallEnd(wall)}) {
+                        if (std::abs(pt.x - c.x) < .075f) c.x = pt.x;
+                        if (std::abs(pt.z - c.z) < .075f) c.z = pt.z;
+                    }
+            }
+        }
+        Plan plan{tool, c, c, rotation, 0, true};
+        if (in.press) drag = plan;
+        if (pickingUp && in.release) {
+            pickingUp = false;
+            if (glm::distance(pickupPoint, ui.mouse) > 5.f) drag = plan;
+        }
+        if (stretch) {
+            if (drag) plan = *drag;
+            plan.rotation = rotation;
+            if (line && chainStart) plan.start = *chainStart;
+            plan.end = c;
+            if (line && !in.alt && !in.shift) {
+                Cell delta{c.x - plan.start.x, c.z - plan.start.z};
+                float rad = std::atan2(delta.z, delta.x), unit = (in.ctrl ? 5.f : 45.f) * pi / 180;
+                float snapped = std::round(rad / unit) * unit;
+                if (in.ctrl || std::abs(rad - snapped) < .053f) {
+                    float length = std::hypot(delta.x, delta.z);
+                    plan.end = {plan.start.x + std::cos(snapped) * length,
+                                plan.start.z + std::sin(snapped) * length};
+                }
+            }
+            if (!drag && !chainStart) {
+                hint = line ? "Click or drag a wall" : "Drag to set the size";
+            } else if (line && drag && !chainStart && in.release &&
+                       std::hypot(c.x - drag->start.x, c.z - drag->start.z) < .08f) {
+                chainStart = drag->start;
+                drag.reset();
+                return;
+            }
+        }
+        if (hint.empty()) {
+            auto q = moveFrom ? game.moveFree(*moveFrom, plan) : game.quote(plan);
+            scene.valid = valid = q.valid;
+            scene.preview = plan;
+            if (!valid)
+                hint = q.message;
+            else {
+                char dims[74]{};
+                float dx = std::abs(plan.end.x - plan.start.x), dz = std::abs(plan.end.z - plan.start.z);
+                if (tool == Tool::Curve) {
+                    double arc = arcLength(plan);
+                    std::snprintf(dims, sizeof(dims), "%.2f m arc   %d deg    ", arc, rotation >= 2 ? 180 : 90);
+                } else if (line)
+                    std::snprintf(dims, sizeof(dims), "%.2f m    ", std::hypot(dx, dz));
+                else if (stretch)
+                    std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    ", dx, dz);
+                else if (isFurniture(tool)) {
+                    auto d = objectSize(tool);
+                    int angle = (int(std::round(rotationRadians(rotation) * 180 / pi)) + 360) % 360;
+                    std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    %d deg    ", d.x, d.z, angle);
+                }
+                hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
+            }
+            if (in.release && drag) {
+                if (moveFrom ? game.moveFree(*moveFrom, plan, true).valid : game.build(plan)) {
+                    play("build");
+                    dirty = true;
+                    moveFrom.reset();
+                    if (line && chainStart) chainStart = plan.end;
+                } else
+                    say(game.message);
+                scene.preview.reset();
+                drag.reset();
+                return;
+            }
+        }
+    } else {
+
+        if (auto obj = game.house.objectAt(c)) {
+            switch (obj->type) {
+            case Tool::Bed:
+                hint = "Sleep";
+                break;
+            case Tool::Fridge:
+            case Tool::Table:
+                hint = "Eat a meal";
+                break;
+            case Tool::Shower:
+                hint = "Take a shower";
+                break;
+            case Tool::Plant:
+                hint = "Water the plant";
+                break;
+            case Tool::Desk:
+                hint = "Sketch";
+                break;
+            case Tool::Bookcase:
+            case Tool::Lamp:
+                hint = "Read";
+                break;
+            case Tool::Dresser:
+                hint = "Change clothes";
+                break;
+            case Tool::Sink:
+                hint = "Wash hands";
+                break;
+            case Tool::Counter:
+                hint = "Cook";
+                break;
+            default:
+                hint = std::string("Use ") + label(obj->type);
+            }
+            if (game.working() || game.moving() || game.busy()) hint = "Queue   /   " + hint;
+            ui.pointing = true;
+        }
+        if (in.press && !in.shift) {
+            contextTarget = c;
+            socialTarget = -1;
+            actionCenter = {std::clamp(ui.mouse.x, 384.f, ui.w - 299.f),
+                            std::clamp(ui.mouse.y, 214.f, ui.h - 344.f)};
+        } else if (in.press || in.secondary) {
+            if (in.shift ? game.enqueue(c) : game.interact(c)) dirty = true;
+            say(game.message);
+        }
+    }
+    if (!hint.empty()) {
+        float w = ui.width(hint, 18, Font::Bold) + 28;
+        float left = std::clamp(ui.mouse.x + 17, 5.f, ui.w - w - 5);
+        float top = std::max(10.f, ui.mouse.y - 42);
+        ui.fill({left, top, w, 35}, valid ? ink : berry, 13);
+        ui.text(hint, left + w / 2, top + 17, 18, paper, Font::Bold, .5f);
+    }
+}
+
+void App::inGame(const Input& in, float dt) {
+    if (dialog == Dialog::None && !searching) {
+        if (in.key(GLFW_KEY_F1)) go(Screen::Live);
+        if (in.key(GLFW_KEY_F2) || in.key(GLFW_KEY_F3)) {
+            go(Screen::Build);
+            collapsed = false;
+            query.clear();
+            section = in.key(GLFW_KEY_F2) ? 1 : 0;
+            category = firstTile = 0;
+            chooseTool(section ? Tool::Bed : Tool::Room);
+        }
+        if (in.key(GLFW_KEY_B)) go(screen == Screen::Live ? Screen::Build : Screen::Live);
+        const bool ctrl = in.ctrl;
+        if (ctrl && in.key(GLFW_KEY_S)) saveGame();
+        if (screen == Screen::Build) {
+            if (in.secondary || in.key(GLFW_KEY_ENTER)) {
+                if (chainStart || drag) {
+                    chainStart.reset();
+                    drag.reset();
+                } else {
+                    cloneMode = false;
+                    if (moveFrom) toggleMove();
+                    if (!movingItem) toggleMove();
+                }
+            }
+            if (in.key(GLFW_KEY_M) || in.key(GLFW_KEY_G) || in.key(GLFW_KEY_H)) {
+                cloneMode = false;
+                if (moveFrom) toggleMove();
+                if (!movingItem) toggleMove();
+            }
+            if (in.key(GLFW_KEY_X) || in.key(GLFW_KEY_K)) chooseTool(Tool::Sell);
+            if (in.key(GLFW_KEY_E) && !game.house.objects.empty() && in.ctrl) {
+                if (movingItem) toggleMove();
+                chainStart.reset();
+                cloneMode = !cloneMode;
+            }
+            if (in.key(GLFW_KEY_DELETE) && moveFrom) {
+                if (auto item = game.house.atAnchor(*moveFrom)) {
+                    auto point = centerOf(*item);
+                    if (game.build({Tool::Sell, point, point, 0, 0, true})) dirty = true;
+                    say(game.message);
+                }
+                toggleMove();
+            }
+            if (ctrl && movingItem && (in.key(GLFW_KEY_Z) || in.key(GLFW_KEY_Y))) toggleMove();
+            int step = in.shift ? 1 : 3;
+            if (in.key(GLFW_KEY_COMMA)) rotateTool(-step);
+            if (in.key(GLFW_KEY_PERIOD)) rotateTool(step);
+            if (in.key(GLFW_KEY_R)) rotateTool(in.shift ? 1 : 6);
+            if (ctrl && in.key(GLFW_KEY_Z) && game.canUndo()) {
+                dirty |= game.undo();
+                say(game.message);
+            }
+            if (ctrl && in.key(GLFW_KEY_Y) && game.canRedo()) {
+                dirty |= game.redo();
+                say(game.message);
+            }
+        } else {
+            if (in.key(GLFW_KEY_TAB)) selectResident((game.selected() + 1) % game.count());
+            if (in.key(GLFW_KEY_SPACE)) game.speed = game.speed ? 0 : 1;
+            for (int i = 0; i < 4; ++i)
+                if (in.key(GLFW_KEY_0 + i)) game.speed = i;
+            if (in.key(GLFW_KEY_J) && !game.working()) dialog = Dialog::Jobs;
+        }
+    }
+    ui.enabled = dialog == Dialog::None;
+    if (screen == Screen::Live && ui.enabled && game.speed && dt > 0) {
+        bool working = game.working(), moving = game.moving(), busy = game.busy();
+        game.tick(dt);
+        dirty = true;
+        if (working && !game.working()) {
+            play("pay");
+            say(game.message);
+        } else if ((moving && !game.moving()) || (busy && !game.busy()))
+            say(game.message);
+    }
+    ui.panel({20, 16, 337, 66}, 21);
+    ui.flower(54, 49, 19, jade, gold);
+    ui.text(worlds[game.world].lots[game.lot].name, 85, 36, 20, ink, Font::Bold, 0, 149);
+    ui.text(worlds[game.world].name, 85, 60, 16, muted);
+    ui.text(cash(game.funds), 337, 47, 26, jade, Font::Bold, 1, 97);
+    ui.panel({ui.w - 350, 16, 330, 66}, 20);
+    if (ui.button({ui.w - 340, 27, 94, 44}, "Build", screen == Screen::Build ? Style::Filled : Style::Plain))
+        go(Screen::Build);
+    if (ui.button({ui.w - 240, 27, 94, 44}, "Live", screen == Screen::Live ? Style::Filled : Style::Plain))
+        go(Screen::Live);
+    if (ui.button({ui.w - 140, 27, 110, 44}, "Menu", Style::Dark)) dialog = Dialog::Pause;
+    if (screen == Screen::Build)
+        buildBar(in);
+    else
+        liveBar();
+
+    float rx = ui.w - 126;
+    if (screen == Screen::Live &&
+        ui.button({rx, 97, 106, 39}, std::array{"Cutaway", "Low walls", "Walls up", "Roof"}[wallMode],
+                  Style::Glass, true, 17))
+        wallMode = (wallMode + 1) % 4;
+    if (ui.button({rx, 143, 106, 39}, "Center", Style::Glass, true, 17)) resetView();
+    if (ui.button({rx, 189, 50, 38}, "<", Style::Glass, true, 23)) yaw -= pi / 4;
+    if (ui.button({rx + 56, 189, 50, 38}, ">", Style::Glass, true, 23)) yaw += pi / 4;
+    if (ui.button({rx, 234, 50, 38}, "-", Style::Glass, true, 24)) zoom /= 1.16f;
+    if (ui.button({rx + 56, 234, 50, 38}, "+", Style::Glass, true, 24)) zoom *= 1.16f;
+    if (ui.button({rx, 280, 106, 38}, "Tilt view", Style::Glass, true, 17))
+        pitch = pitch < .64f ? .76f : pitch < 1.f ? 1.2f : .46f;
+    if (screen == Screen::Live && (ui.button({rx, 326, 106, 38}, followResident ? "Following" : "Follow",
+                                             followResident ? Style::Filled : Style::Glass, true, 17) ||
+                                   (in.key(GLFW_KEY_F) && ui.enabled))) {
+        followResident = !followResident;
+        if (followResident) zoom = std::max(zoom, 2.4f);
+    }
+    if (ui.button({20, 97, 108, 39}, "Controls", Style::Glass, true, 17)) dialog = Dialog::Help;
+    camera(in, dt);
+    if (contextTarget)
+        actionMenu(in);
+    else
+        pick(in);
+    ui.enabled = true;
+}
+
+void App::careerPanel() {
+    float x = ui.w / 2 - 326, y = ui.h / 2 - 289;
+    ui.panel({x, y, 652, 578}, 31);
+    ui.text("Careers", x + 37, y + 54, 45, ink, Font::Title);
+    ui.text("One shift per day. Get promoted after 3 and 6 shifts.", x + 38, y + 109, 21, muted);
+    for (int i = 0; i < 3; ++i) {
+        auto& job = careers[i];
+        Rect r{x + 37, y + 152 + i * 108, 578, 96};
+        bool active = game.career == i;
+        int wage = active ? game.hourlyPay() : job.hourly[0];
+        ui.fill(r, active ? mint : cloud, 18);
+        ui.text(job.name, r.x + 20, r.y + 27, 25, ink, Font::Bold);
+        ui.text(to_string(job.hours) + " h    /    " + cash(wage) + " per hour    /    " +
+                    cash(wage * job.hours) + " per shift",
+                r.x + 20, r.y + 65, 20, muted);
+        if (ui.button({r.x + 406, r.y + 23, 154, 48},
+                      active            ? to_string(game.shifts) + " shifts"
+                      : game.career < 0 ? "Join"
+                                        : "Switch",
+                      Style::Filled, !active)) {
+            if (game.hire(i)) {
+                dirty = true;
+                dialog = Dialog::None;
+            }
+            say(game.message);
+        }
+    }
+    ui.text("Changing jobs resets your career level.", x + 38, y + 516, 19, muted);
+    if (ui.button({x + 465, y + 490, 150, 52}, "Back", Style::Dark)) dialog = Dialog::None;
+}
+void App::modal() {
+    ui.fill({0, 0, ui.w, ui.h}, rgb(0x0e2942, .51f));
+    if (dialog == Dialog::Jobs) {
+        careerPanel();
+        return;
+    }
+    float mid = ui.w / 2, cy = ui.h / 2;
+    if (dialog == Dialog::Help) {
+        ui.panel({mid - 339, cy - 283, 678, 566}, 29);
+        ui.text("Controls", mid, cy - 224, 43, ink, Font::Title, .5f);
+        auto row = [&](int i, const char* action, const char* key) {
+            float y = cy - 156 + 40 * i;
+            ui.text(action, mid - 295, y, 20, muted);
+            ui.text(key, mid + 295, y, 20, ink, Font::Bold, 1);
+        };
+        row(0, "Pan / zoom to pointer", "WASD or right drag / wheel");
+        row(1, "Orbit / reset view", "Middle drag or Q, E / Home");
+        row(2, "Live / Furnish / Build", "F1 / F2 / F3     B toggles");
+        row(3, "Cutaway / move / sell / clone", "V / H / K / Ctrl+E");
+        row(4, "Rotate 90, 45 or 15 degrees", "R / comma, period / Shift+R");
+        row(5, "Free placement / precision", "Alt / hold Ctrl for 10 cm");
+        row(6, "Actions / queue / go now", "Click / Shift+click / right-click");
+        row(7, "Pause / speed / jobs / switch", "Space / 1, 2, 3 / J / Tab");
+        row(8, "Undo / redo / save / cancel", "Ctrl+Z / Ctrl+Y / Ctrl+S / Esc");
+        if (ui.button({mid - 117, cy + 211, 234, 49}, "Back to game", Style::Filled)) dialog = Dialog::None;
+    } else if (dialog == Dialog::SaveOver) {
+        ui.panel({mid - 263, cy - 120, 526, 240});
+        ui.text("Replace saved game?", mid, cy - 66, 34, ink, Font::Title, .5f);
+        ui.text("This will replace your previous household.", mid, cy - 9, 20, muted, Font::Body, .5f);
+        if (ui.button({mid - 223, cy + 37, 211, 50}, "Cancel")) dialog = Dialog::Pause;
+        if (ui.button({mid + 10, cy + 37, 211, 50}, "Replace save", Style::Danger)) {
+            overwrite = false;
+            dialog = Dialog::Pause;
+            saveGame();
+        }
+    } else {
+        float top = cy - 249;
+        ui.panel({mid - 202, top, 404, 498}, 31);
+        ui.flower(mid, top + 2, 32, jade);
+        ui.text("Paused", mid, top + 71, 46, ink, Font::Title, .5f);
+        auto entry = [&](int i, const char* label, Style style = Style::Plain) {
+            return ui.button({mid - 164, top + 125 + i * 62, 328, 50}, label, style, true, 21);
+        };
+        if (entry(0, "Resume", Style::Sunny)) dialog = Dialog::None;
+        if (entry(1, "Save household", Style::Filled)) saveGame();
+        if (entry(2, "Controls")) dialog = Dialog::Help;
+        if (entry(3, sound ? "Sound on" : "Sound off")) sound = !sound;
+        if (entry(4, dirty ? "Leave without saving" : "Main menu", dirty ? Style::Danger : Style::Dark))
+            go(Screen::Home);
+        ui.text("Time is stopped", mid, top + 461, 18, muted, Font::Body, .5f);
+    }
+}
+void App::frame(int width, int height, const Input& in, double dt, const std::string& shot) {
+    builtThisFrame = false;
+    now += float(dt);
+    ui.frame(width, height, in.mouse, in.press);
+    scene = {};
+    mesh.clear();
+    sky = rgb(0xceebdc);
+    if (in.key(GLFW_KEY_ESCAPE)) back();
+    Screen page = screen;
+    switch (page) {
+    case Screen::Home:
+        menu();
+        break;
+    case Screen::Gallery:
+        gallery();
+        break;
+    case Screen::Creator:
+        creator(in);
+        break;
+    case Screen::World:
+        chooseWorld();
+        break;
+    case Screen::Lot:
+        chooseLot();
+        break;
+    case Screen::Build:
+    case Screen::Live:
+        sky = rgb(0xa2dce5);
+        inGame(in, float(dt));
+        break;
+    }
+    if (scene.creator || page == Screen::Build || page == Screen::Live) {
+        scene.seconds = now;
+        for (int i = 0; i < game.count(); ++i) {
+            auto& p = game.member(i).person;
+            scene.customModels[i] = p.studioModel && models.available(p.female);
+        }
+        scene.customModel = scene.customModels[game.selected()];
+        drawScene(mesh, game, scene);
+        models.draw(mesh, game, scene);
+    }
+    if (dialog != Dialog::None) modal();
+    if (now < until && !notice.empty()) {
+        float width = ui.width(notice, 19, Font::Bold) + 47;
+        float top = playing() ? 94.f : ui.h - 62;
+        ui.fill({(ui.w - width) / 2, top, width, 43}, ink, 17);
+        ui.text(notice, ui.w / 2, top + 21, 19, paper, Font::Bold, .5f);
+    }
+    if (ui.clicked && !builtThisFrame) play("pop");
+    renderer.draw(mesh, ui.vertices, matrix, sky, shot);
+}
+
+} // namespace toon

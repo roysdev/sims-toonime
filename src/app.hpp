@@ -1,0 +1,94 @@
+#pragma once
+
+#include "ui.hpp"
+#include "resident.hpp"
+#include "portraits.hpp"
+#include <GLFW/glfw3.h>
+
+namespace toon {
+struct Input {
+    std::array<bool, GLFW_KEY_LAST + 1> keys{};
+    Point mouse{}, delta{};
+    bool press{}, release{}, dragging{}, orbit{}, secondary{}, shift{}, ctrl{}, alt{};
+    bool pointerInside = false;
+    float scroll{};
+    std::string letters;
+    bool key(int k) const { return keys[k]; }
+};
+
+class App {
+  public:
+    App(GLFWwindow*, Renderer&, std::filesystem::path assets, std::filesystem::path save);
+    void frame(int width, int height, const Input&, double dt, const std::string& shot = {});
+    void smoke(const std::filesystem::path& directory);
+    void closeRequested();
+    bool pointing() const { return ui.pointing; }
+
+  private:
+    enum class Screen { Home, Gallery, Creator, World, Lot, Build, Live };
+    enum class Dialog { None, Pause, Jobs, Help, SaveOver };
+    GLFWwindow* window;
+    Renderer& renderer;
+    std::filesystem::path assets, savePath;
+    UI ui;
+    ResidentModels models;
+    Portraits portraits;
+    std::vector<Vertex> mesh;
+    glm::mat4 matrix{1};
+    Color sky{};
+    Game game;
+    Screen screen = Screen::Home;
+    Dialog dialog = Dialog::None;
+    bool sound = true, typing = false, selectName = false, dirty = false, overwrite = false;
+    bool hideGrid = true, collapsed = false, cloneMode = false, searching = false;
+    std::optional<Cell> chainStart, contextTarget;
+    Point actionCenter{}, pickupPoint{};
+    bool pickingUp = false;
+    bool followResident = false;
+    int creatorTab = 0, wallMode = 0, previewTime = 0, category = 0, section = 0, firstTile = 0,
+        socialTarget = -1;
+    float pitch = .76f, creatorZoom = 1;
+    std::string query;
+    std::array<bool, int(Tool::Count)> favourites{};
+    std::array<std::vector<Vertex>, int(Tool::Count)> thumbnails;
+    bool builtThisFrame = false;
+    bool movingItem = false;
+    std::optional<Cell> moveFrom;
+    int galleryPage = 0, world = 0, lot = 0, rotation = 0;
+    float yaw = .63f, zoom = 1, previewYaw = .22f, now = 0, until = 0;
+    Point pan{};
+    std::string notice;
+    Tool tool = Tool::Room;
+    std::optional<Plan> drag;
+    SceneOptions scene;
+
+    bool playing() const { return screen == Screen::Build || screen == Screen::Live; }
+    void say(std::string value);
+    void play(const char* soundName);
+    void go(Screen to);
+    void menu();
+    void gallery();
+    void creator(const Input&);
+    void chooseWorld();
+    void chooseLot();
+    void moveIn(bool furnished);
+    void inGame(const Input&, float dt);
+    void buildBar(const Input& in);
+    void itemPreview(Tool type, Rect rect);
+    void chooseTool(Tool type);
+    void portrait(const Character& person, float x, float y, float radius);
+    void selectResident(int index);
+    void liveBar();
+    void actionMenu(const Input&);
+    void focusPoint(Cell);
+    void rotateTool(int steps);
+    void modal();
+    void careerPanel();
+    void camera(const Input&, float dt);
+    void pick(const Input&);
+    void back();
+    void toggleMove();
+    void saveGame();
+    void resetView();
+};
+} // namespace toon
