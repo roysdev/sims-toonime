@@ -879,9 +879,9 @@ void wall(Mesh m, Tool type, bool low, bool night, int finish = 0) {
 struct Palette {
     V grass, lawn, leaf, crown, roof;
 };
-constexpr Palette districts[] = {{rgb(0x88ae76), rgb(0xa2c586), rgb(0x447b59), rgb(0x91b65c), rgb(0x527f8c)},
-                                 {rgb(0xb2ae6c), rgb(0xc5c783), rgb(0xa74d37), rgb(0xea9e3c), rgb(0x975244)},
-                                 {rgb(0x83ad86), rgb(0xa8c891), rgb(0xd38791), rgb(0xffc7cc), rgb(0x626582)}};
+constexpr Palette districts[] = {{rgb(0x88ae76), rgb(0x7bb979), rgb(0x447b59), rgb(0x91b65c), rgb(0x527f8c)},
+                                 {rgb(0xb2ae6c), rgb(0x96b775), rgb(0xa74d37), rgb(0xea9e3c), rgb(0x975244)},
+                                 {rgb(0x83ad86), rgb(0x86c789), rgb(0xd38791), rgb(0xffc7cc), rgb(0x626582)}};
 
 // Stable scatter, independent of frame count or any simulation random stream.
 struct Scatter {
@@ -892,32 +892,95 @@ struct Scatter {
     }
 };
 
+// Nested layers share cluster centers between distance levels, as in NPR's BakedFoliage.
 void tree(Mesh m, const Palette& p, float k, bool pine) {
-    m.ring({0, -.046f, 0}, .164f * k, .164f * k, wood * .8f, 7, 1.88f * k, .58f);
-    if (pine) {
-        for (int j = 0; j < 3; ++j) {
-            float r = (.969f - .162f * j) * k;
-            m.ring({0, (.66f + .653f * j) * k, 0}, r, r, rgb(0x358571) * (1 + .099f * j), 8, 1.345f * k, .04f);
+    auto bark = m.coated(Surface::Bark);
+    bark.ring({0, -.04f, 0}, .17f * k, .17f * k, wood * .83f, 10, 2.46f * k, .36f);
+    for (int i = 0; i < 5; i++) {
+        float a = i * 2.4f;
+        bark.stem(V(0, .81f + .18f * i, 0) * k, V(.65f * std::sin(a), 1.72f + i * .18f, .65f * std::cos(a)) * k,
+                  .091f * k, wood * .81f, .34f);
+    }
+    auto card = [&](V center, float diameter, float tint, int tier) {
+        V normal = glm::normalize(V(center.x, .65f + (center.y - 2.f) * .63f, center.z));
+        V pigment = pine ? glm::mix(rgb(0x1b6460), rgb(0x75b571), tint) : glm::mix(p.leaf, p.crown, tint);
+        auto v = m.vertex(center * k, pigment, normal);
+        v.surface = Surface::Leaves;
+        // The shader expands the center to a camera-facing quad. Pack the level in the integer part.
+        v.texture = -(tier * 8.f + diameter * k);
+        for (glm::vec2 uv :
+             {glm::vec2(-.5f, -.5f), {.5f, -.5f}, {.5f, .5f}, {.5f, .5f}, {-.5f, .5f}, {-.5f, -.5f}}) {
+            v.uv = uv;
+            m.out.push_back(v);
         }
-    } else {
-        for (int j = 0; j < 3; ++j) {
-            float a = 2.1f * j;
-            m.stem({0, .762f * k, 0}, V{.656f * std::sin(a), 1.677f, .656f * std::cos(a)} * k, .086f * k,
-                   wood * .77f, .46f);
-        }
-        for (int j = 0; j < 15; ++j) {
-            float t = j / 15.f, a = 2.39996f * j + k * 5.6f;
-            float radius = .866f * (1 - t * .816f);
-            V point{std::sin(a) * radius, 1.67f + t * 1.149f, std::cos(a) * radius};
-            V leaf = glm::mix(p.leaf, p.crown, .194f + .531f * t + .169f * std::cos(a * 4));
-            m.puff(point * k, V{.611f, .439f, .609f} * k, leaf, 7, 4);
-            for (int i = 0; i < 3; ++i) {
-                float b = a + i * 1.18f;
-                V tip = point + V{.467f * std::sin(b), .19f + .097f * std::sin(b), .472f * std::cos(b)};
-                m.puff(tip * k, V{.204f, .159f, .226f} * k, leaf * 1.055f, 5, 3);
+    };
+    for (int i = 0; i < 38; i++) {
+        float t = std::fmod(.5f + i * .618034f, 1.f), a = i * 2.39996f;
+        float spread = pine ? .83f * (1 - t) : .74f * std::sin(pi * t);
+        float y = pine ? 1.17f + 2.61f * t : 1.60f + 1.51f * t;
+        card({spread * std::cos(a), y, spread * std::sin(a)}, pine ? 1.52f - .68f * t : 1.61f, t,
+             i < 4    ? 2
+             : i < 12 ? 1
+                      : 0);
+    }
+    for (int i = 0; i < 64; i++) {
+        float t = std::fmod(.5f + .5698403f * i, 1.f), a = 2 * pi * (.21f + .7548777f * i);
+        float spread = pine ? 1.25f * (1.f - t) + .12f : 1.28f * std::sqrt(1.f - (2 * t - 1) * (2 * t - 1));
+        card({spread * std::cos(a), pine ? 1.21f + 2.72f * t : 1.27f + 2.15f * t, spread * std::sin(a)},
+             .69f + .14f * std::sin(i * 2.71f), glm::clamp(.16f + .79f * t + .14f * std::sin(a), 0.f, 1.f),
+             i < 16 ? 1 : 0);
+    }
+}
+
+// Rasterize the editable footprint once per patch, with four independently seeded blades per root.
+void meadow(Mesh m, const Game& game, V color) {
+    constexpr int density = 5;
+    const int cells = game.size() * density;
+    std::vector<unsigned char> blocked(cells * cells);
+    auto mask = [&](Cell a, Cell b, float pad, auto covered) {
+        const int x0 = std::max(0, int((std::min(a.x, b.x) - pad) * density));
+        const int z0 = std::max(0, int((std::min(a.z, b.z) - pad) * density));
+        for (int z = z0; z < cells && z < (std::max(a.z, b.z) + pad) * density; z++)
+            for (int x = x0; x < cells && x < (std::max(a.x, b.x) + pad) * density; x++)
+                if (covered(Cell{(x + .5f) / density, (z + .5f) / density})) blocked[z * cells + x] = 1;
+    };
+    auto rectangle = [&](Cell a, float w, float d) {
+        mask(a, {a.x + w, a.z + d}, .05f, [](Cell) { return true; });
+    };
+    for (auto c : game.house.floors)
+        rectangle(c, 1, 1);
+    for (auto c : game.house.surfaces)
+        if (c.type != Tool::Ground || c.finish) rectangle(c.at, 1, 1);
+    for (auto r : game.house.regions)
+        if (r.type != Tool::Ground || r.finish) rectangle(r.at, r.width, r.depth);
+    for (const auto& obj : game.house.objects) {
+        auto c = centerOf(obj);
+        auto dim = objectSize(obj.type);
+        float radius = .5f * std::hypot(dim.x, dim.z);
+        mask(c, c, radius + .1f, [&](Cell p) { return contains(obj, p); });
+    }
+    for (const auto& wall : game.house.walls) {
+        auto a = wall.at, b = wallEnd(wall);
+        mask(a, b, .24f, [&](Cell p) {
+            glm::vec2 edge(b.x - a.x, b.z - a.z), d(p.x - a.x, p.z - a.z);
+            return glm::length(d - edge * glm::clamp(glm::dot(d, edge) / glm::dot(edge, edge), 0.f, 1.f)) <
+                   .24f;
+        });
+    }
+    for (int z = 0; z < cells; z++)
+        for (int x = 0; x < cells; x++) {
+            if (blocked[z * cells + x]) continue;
+            Scatter rng{(unsigned(x) * 198491317u) ^ (unsigned(z) * 6542989u) ^ unsigned(game.world + 17)};
+            bool border = std::min({z, x, cells - z - 1, cells - x - 1}) < 2;
+            for (int i = 0; i < 4; i++) {
+                V root{(x + .07f + .86f * rng.unit()) / density, -.003f,
+                       (z + .07f + .86f * rng.unit()) / density};
+                float h = (.55f + .62f * rng.unit()) * (border ? .225f : .076f);
+                float seed = rng.unit();
+                for (glm::vec2 uv : {glm::vec2(-1, 0), {1, 0}, {0, 1}})
+                    m.out.push_back({root, {h, 1, 0}, {color, 1}, uv, -seed, Surface::Grass});
             }
         }
-    }
 }
 
 void cottage(Mesh m, V roof, bool night) {
@@ -989,14 +1052,8 @@ void neighborhood(Mesh m, const Game& game, float time, bool night) {
     const float n = float(game.size());
     Scatter rng{100u + unsigned(game.world * 10 + game.lot)};
     m.tile({n * .5f, -.05f, n * .5f}, 104, 104, p.grass);
-    m.tile({n * .5f, 0, n * .5f}, n, n, p.lawn);
-    // Greener slivers and small blossoms break up large uninterrupted lawn areas.
-    for (int i = 0; i < n * n; ++i) {
-        const V point{rng.unit() * n, .0015f, rng.unit() * n};
-        const V color = i % 3 ? p.lawn * .91f : glm::mix(p.lawn, cream, .26f);
-        m.tile(point, .096f, .039f, color);
-        m.tile(point + V{.067f, 0, .079f}, .059f, .038f, color);
-    }
+    m.coated(Surface::Lawn).tile({n * .5f, 0, n * .5f}, n, n, p.lawn);
+    meadow(m, game, p.lawn);
     for (int i = 0; i < 74; ++i) {
         float a = rng.unit() * (n + 1), b = -.384f - rng.unit() * 1.617f;
         Mesh flower = m.local(i % 2 ? V{a, 0, b} : V{b, 0, a});
@@ -1260,7 +1317,10 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
         if (item.type == Tool::Shower && !view.building)
             for (int i = 0; i < g.count(); ++i)
                 if (g.activeObject(i) == &item && !view.imported(i, g.selected())) occupied = true;
-        furniture(model, item.type, occupied);
+        if (item.type == Tool::Tree)
+            tree(model, districts[g.world], .86f, false);
+        else
+            furniture(model, item.type, occupied);
     }
 }
 
@@ -1433,6 +1493,12 @@ Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::ma
         1.f};
     light.settings.y = 1.12f + .24f * (1.f - daylight);
     light.settings.z = view.seconds;
+    light.focus = {view.focus, view.cameraYaw};
+    if (!studio)
+        for (int i = 0; i < game.count(); i++) {
+            const auto& a = game.member(i);
+            if (!a.working()) light.actors[i] = {float(a.x), 0, float(a.z), .43f};
+        }
     float radius = studio ? 2.4f : game.size() * .78f + 5.f;
     V center = studio ? V(0, 1, 0) : V(game.size() * .5f, 1, game.size() * .5f);
     light.lightMatrix =

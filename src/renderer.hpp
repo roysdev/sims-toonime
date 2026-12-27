@@ -45,6 +45,8 @@ struct Lighting {
     glm::vec4 settings{.32f, 1.f, 0, 0}; // ink, exposure, time, lamp count
     std::array<glm::vec4, 12> lamps{};
     std::array<Material, 16> materials{};
+    std::array<glm::vec4,4> actors{};
+    glm::vec4 focus{};
 };
 
 struct Vertex {

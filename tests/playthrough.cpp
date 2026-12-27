@@ -82,6 +82,12 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Build && game.funds == 18200);
     until = 0;
     capture("empty");
+    pitch = .13f;
+    zoom = 3.9f;
+    pan = {-2.f, -2.f};
+    capture("garden");
+    resetView();
+    frame(w, h, {}, 0);
     worldClick({3.25f, 0, 3.3f}, true, false);
     worldClick({7.45f, 0, 6.9f}, false, true);
     if (!(game.house.metric && game.house.walls.size() == 4 && game.funds == 17264))

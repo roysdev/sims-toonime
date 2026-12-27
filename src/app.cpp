@@ -865,7 +865,9 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         break;
     }
     if (scene.creator || page == Screen::Build || page == Screen::Live) {
-        scene.seconds = now;
+        if (scene.creator || (page==Screen::Live && dialog==Dialog::None && game.speed))
+            animationTime += float(dt);
+        scene.seconds = animationTime;
         for (int i = 0; i < game.count(); ++i) {
             auto& p = game.member(i).person;
             scene.customModels[i] = p.studioModel && models.available(p.female);

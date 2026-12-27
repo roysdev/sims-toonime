@@ -810,7 +810,10 @@ struct Renderer::Impl {
         };
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         stages[1].pSpecializationInfo = nullptr;
+        // Keep the foremost surface's ink mask in HDR alpha.
+        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         compile(scene.pipeline, scene.pass);
+        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 
         Shader caster(device, shaders / "shadow.frag.spv");
         stages[1].module = caster.handle;

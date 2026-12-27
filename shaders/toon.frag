@@ -116,6 +116,7 @@ vec3 painted(vec3 base) {
 }
 
 void main() {
+    if (surface==LEAF && canopyCutout(texCoord)) discard;
     Material mat=frame.materials[surface];
     vec4 tex=sampleMap(slot);
     float alpha=tint.a*tex.a;
@@ -127,6 +128,11 @@ void main() {
     float rough=clamp(mat.factors.x*orm.g,.09,1.);
     float metal=mat.factors.y*orm.b;
     vec3 v=normalize(frame.eye.xyz-world);
+    if(surface==LAWN || surface==GRASS) {
+        n=vec3(0,1,0);
+        base=meadowAlbedo(world.xz,base);
+        if(surface==GRASS) base=base*mix(vec3(.73,.79,.8),vec3(1.54,1.23,.87),texCoord.y)+vec3(.034,.038,.004)*texCoord.y;
+    }
     float shade=visibility(n);
     float cool=frame.cartoon.x*frame.cartoon.z*frame.sun.w;
     vec3 fill=frame.ambient.rgb*mix(vec3(1),vec3(1.85,1.3,2.65),cool*(1.-.75*shade));
@@ -134,11 +140,21 @@ void main() {
     vec3 light=(base*(1.-metal)*fill*(.86+.14*n.y)+sky*mix(vec3(.04),base,metal)*(1.-.55*rough))*
                mix(1.,orm.r,mat.factors.z);
     light+=direct(frame.sun.xyz,n,v,base,metal,rough)*frame.key.rgb*shade;
+    if(surface==LEAF) {
+        float nl=max(dot(n,frame.sun.xyz),0.);
+        float lit=smoothstep(.26,.40,nl);
+        float through=pow(max(0.,dot(v,-frame.sun.xyz)),4.);
+        vec3 pigment=base*mix(.92,1.11,texCoord.y+.5);
+        vec3 diffuse=pigment*mix(vec3(.74,.87,.96),vec3(1.09,1.03,.89),lit);
+        light=pigment*fill+frame.key.rgb*mix(.12,1.,shade)*
+            (diffuse*(.12*nl+lit*(.28+.16*nl))+pigment*vec3(1.65,1.05,.40)*through*.37);
+    }
     for(int i=0;i<int(frame.settings.w);++i) {
         vec3 d=frame.lamps[i].xyz-world;
         float attenuation=frame.lamps[i].w/(.35+dot(d,d));
         light+=direct(normalize(d),n,v,base,metal,rough)*vec3(2.4,1.45,.68)*attenuation;
     }
     light+=mat.factors.w*base*linearColor(sampleMap(mat.maps.z).rgb);
+    if(surface==GRASS || surface==LAWN) alpha=min(alpha,.985);
     outColor=vec4(max(light,vec3(0)),alpha);
 }

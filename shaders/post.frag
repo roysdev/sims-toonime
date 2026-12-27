@@ -33,7 +33,7 @@ void main() {
         rgb=mix(rgb,air,d>=1.?1.:smoothstep(21.,65.,z)*.86);
     }
     float edge=0.;
-    if (d<1.) {
+    if (d<1. && texture(hdr,uv).a>.99) {
         // Second depth differences ignore flat slopes and mark the near side of a silhouette.
         float dx=distanceAt(uv+vec2(pixel.x,0))+distanceAt(uv-vec2(pixel.x,0));
         float dy=distanceAt(uv+vec2(0,pixel.y))+distanceAt(uv-vec2(0,pixel.y));
