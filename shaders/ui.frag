@@ -1,7 +1,7 @@
 #version 450
 
 layout(constant_id = 0) const bool srgbAttachment = false;
-layout(set = 0, binding = 0) uniform sampler2D images[12];
+layout(set = 0, binding = 0) uniform sampler2D images[13];
 layout(location = 0) in vec3 worldNormal;
 layout(location = 1) in vec4 tint;
 layout(location = 2) in vec2 texCoord;

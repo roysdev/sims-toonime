@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
-layout(binding=0) uniform sampler2D images[12];
+layout(binding=0) uniform sampler2D images[13];
 layout(binding=2) uniform sampler2D shadowMap;
 layout(location=0) in vec3 worldNormal;
 layout(location=1) in vec4 tint;
@@ -85,12 +85,42 @@ vec3 direct(vec3 l,vec3 n,vec3 v,vec3 base,float metal,float rough) {
     return diffuse+spec+edge;
 }
 
+// Mirror each hand-painted swatch inside its own gutter. Derivatives stay continuous
+// at the folds so the atlas never selects a low mip containing neighboring swatches.
+vec3 swatch(vec2 p,vec2 tile) {
+    vec2 uv=1.-abs(mod(p,2.)-1.);
+    return textureGrad(images[12],tile*.5+.023+.454*uv,.454*dFdx(p),.454*dFdy(p)).rgb;
+}
+vec3 painted(vec3 base) {
+    if (surface==OAK || surface==FLOOR) {
+        vec2 p=texCoord;
+        if(surface==FLOOR) {
+            float row=floor(world.z/.217);
+            p=vec2(world.x+row*.731,world.z);
+            vec2 plank=p/vec2(1.83,.217);
+            vec2 d=abs(fract(plank+.5)-.5)*vec2(1.83,.217);
+            float seam=smoothstep(.0,.006+fwidth(world.z)*.4,min(d.x,d.y));
+            float variation=fract(sin(dot(floor(plank),vec2(35.51,14.29)))*2345.3);
+            base*=mix(.89,1.04,variation)*mix(.71,1.,seam);
+        }
+        vec3 grain=swatch(p*vec2(.77,1.8),vec2(0));
+        return base*mix(vec3(1),grain/vec3(.87,.68,.46),.78);
+    }
+    if(surface==CLOTH && slot==0) return base*swatch(texCoord*3.,vec2(1,0))/vec3(.91,.83,.73);
+    if(surface==PLASTER) {
+        vec2 p=vec2(world.x+world.z,world.y);
+        return base*swatch(p*.92,vec2(0,1))/vec3(.99,.92,.80);
+    }
+    if(surface==CERAMIC) return base*swatch(texCoord,vec2(1))/.87;
+    return base;
+}
+
 void main() {
     Material mat=frame.materials[surface];
     vec4 tex=sampleMap(slot);
     float alpha=tint.a*tex.a;
     if(alpha<max(.002,float(mat.maps.w)*.001)) discard;
-    vec3 base=linearColor(tint.rgb)*linearColor(tex.rgb);
+    vec3 base=painted(linearColor(tint.rgb)*linearColor(tex.rgb));
     vec3 n=dot(worldNormal,worldNormal)>.00001?normalize(worldNormal):vec3(0,1,0);
     n=mappedNormal(n,mat.maps.x);
     vec3 orm=sampleMap(mat.maps.y).rgb;

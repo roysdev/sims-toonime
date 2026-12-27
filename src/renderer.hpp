@@ -60,8 +60,8 @@ class Renderer {
     Renderer(GLFWwindow* window, const std::filesystem::path& shaderDirectory);
     ~Renderer();
 
-    // Slot zero is white. Slots 1 to 11 accept RGBA8 with straight alpha.
-    static constexpr int textureSlots = 12;
+    // Slot zero is white. Slots 1 to 12 accept RGBA8 with straight alpha.
+    static constexpr int textureSlots = 13;
     void upload(int slot, int width, int height, const unsigned char* rgba);
 
     // Both spans contain triangles. UI positions are framebuffer pixels from top left.

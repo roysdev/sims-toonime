@@ -242,6 +242,16 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Live && game.count() == 2);
     until = 0;
     capture("family");
+    pan = Point(-.2f, 1.3f);
+    pitch = .26f;
+    yaw = -.45f;
+    zoom = 4.1f;
+    capture("interior");
+    auto savedHour = game.minute;
+    game.minute = 21 * 60;
+    capture("lamplight");
+    game.minute = savedHour;
+    resetView();
     key(GLFW_KEY_F2);
     key(GLFW_KEY_F1);
     require(screen == Screen::Live);

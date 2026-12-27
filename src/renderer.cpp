@@ -21,7 +21,7 @@ namespace toon {
 namespace {
 
 constexpr uint32_t slotCount = Renderer::textureSlots;
-constexpr uint32_t firstPortraitSlot = 7;
+constexpr uint32_t firstMipmappedSlot = 5;
 constexpr auto forever = std::numeric_limits<uint64_t>::max();
 constexpr auto textureFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
@@ -437,7 +437,7 @@ struct Renderer::Impl {
             region.imageExtent = {w >> level, h >> level, 1};
             copies.push_back(region);
             bytes += VkDeviceSize(region.imageExtent.width) * region.imageExtent.height * 4;
-            if (slot < firstPortraitSlot || std::min(region.imageExtent.width, region.imageExtent.height) < 16)
+            if (slot < firstMipmappedSlot || std::min(region.imageExtent.width, region.imageExtent.height) < 16)
                 break;
         }
         const auto levels = static_cast<uint32_t>(copies.size());
