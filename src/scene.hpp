@@ -27,6 +27,8 @@ struct SceneOptions {
     bool roof = false; // Exterior view. Requires fullWalls.
     float previewHour = -1;
     bool hideGrid = false;
+    bool showHandles = false;
+    std::vector<Wall> editedWalls;
     std::array<bool, 4> customModels{};
     bool imported(int i, int selected) const { return customModels[i] || (i == selected && customModel); }
 };

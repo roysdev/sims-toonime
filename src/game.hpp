@@ -124,6 +124,7 @@ struct Plan {
     int rotation = 0;
     int side = 0; // -Z, +X, +Z, -X. Wall drag follows the starting edge.
     bool free = false;
+    bool editCorner = false, rotateDrag = false;
 };
 std::vector<Wall> edges(const Plan& plan);
 struct Quote {

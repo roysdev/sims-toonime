@@ -954,6 +954,9 @@ void meadow(Mesh m, const Game& game, V color) {
     auto rectangle = [&](Cell a, float w, float d) {
         mask(a, {a.x + w, a.z + d}, .05f, [](Cell) { return true; });
     };
+    for (auto& s : enclosedFloors(game.house))
+        mask({std::min(s.a.x, s.d.x), s.a.z}, {std::max(s.b.x, s.c.x), s.c.z}, .05f,
+             [&](Cell p) { return s.includes(p); });
     for (auto c : game.house.floors)
         rectangle(c, 1, 1);
     for (auto c : game.house.surfaces)
@@ -1269,6 +1272,10 @@ void region(Mesh m, const Region& r, float time, float layer) {
 
 void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
     const float n = float(g.size());
+    for (auto& s : enclosedFloors(g.house)) {
+        auto at = [](Cell p) { return V(p.x, .007f, p.z); };
+        m.coated(Surface::Floor).quad(at(s.a), at(s.d), at(s.c), at(s.b), finishes[0], up);
+    }
     for (auto s : g.house.surfaces) {
         V p{s.at.x + .5f, .004f, s.at.z + .5f};
         if (s.type == Tool::Ground) {
@@ -1332,6 +1339,11 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
 }
 
 void highlight(Mesh m, const Game& g, const SceneOptions& view) {
+    if (view.showHandles) {
+        for (auto& w : g.house.walls)
+            for (auto c : {w.at, wallEnd(w)})
+                m.coated(Surface::Emissive).puff({c.x, .125f, c.z}, V(.125f), gold, 8, 4);
+    }
     const auto& hover = view.hover;
     const auto* item = hover ? g.house.objectAt(*hover) : nullptr;
     if (!view.preview || (view.preview->tool == Tool::Sell && item)) {
@@ -1349,6 +1361,19 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
     auto tool = plan.tool;
     int finish = std::clamp(plan.rotation, 0, 3);
     V color = !view.valid || tool == Tool::Sell ? rgb(0xf94a50) : rgb(0x038c80);
+    if (plan.editCorner) {
+        for (auto& w : view.editedWalls)
+            atWall(m, w).box({0, .18f, 0}, {w.length, .075f, .16f}, color);
+        m.stem({plan.start.x, .16f, plan.start.z}, {plan.end.x, .16f, plan.end.z}, .027f, color);
+        return;
+    }
+    if (plan.free && (tool == Tool::Wall || tool == Tool::Room || tool == Tool::Curve)) {
+        for (auto& w : g.house.walls)
+            for (auto c : {w.at, wallEnd(w)})
+                if ((std::abs(c.x - plan.end.x) < .001f || std::abs(c.z - plan.end.z) < .001f) &&
+                    std::hypot(c.x - plan.end.x, c.z - plan.end.z) > .08f)
+                    m.stem({c.x, .06f, c.z}, {plan.end.x, .06f, plan.end.z}, .011f, gold);
+    }
     auto spans = plan.free ? freeEdges(plan) : edges(plan);
     if (plan.free &&
         (tool == Tool::WallPaint || tool == Tool::Window || tool == Tool::Door || tool == Tool::Sell)) {

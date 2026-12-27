@@ -405,6 +405,7 @@ std::optional<Cell> pickWall(const House& house, const SceneOptions& view, glm::
 } // namespace
 
 void App::pick(const Input& in) {
+    scene.showHandles = scene.building && movingItem && !moveFrom;
     if (ui.blocked || in.dragging || dialog != Dialog::None) {
         if (in.release || in.dragging) pickingUp = false;
         if (in.release || in.dragging || dialog != Dialog::None) drag.reset();
@@ -431,7 +432,8 @@ void App::pick(const Input& in) {
     }
     auto [p, direction] = pointerRay(matrix, ui.mouse, {ui.w, ui.h});
     const Object* selected = nullptr;
-    if (cloneMode || !scene.building || (!movingItem && tool == Tool::Sell) || (movingItem && !moveFrom))
+    if (cloneMode || !scene.building || (!movingItem && tool == Tool::Sell) ||
+        (movingItem && !moveFrom && !drag))
         selected = pickObject(game.house, p, direction);
     std::optional<Cell> wallPoint;
     if (scene.building && !movingItem && !cloneMode &&
@@ -473,7 +475,42 @@ void App::pick(const Input& in) {
             }
         }
     } else if (scene.building && movingItem && !moveFrom) {
-        if (auto obj = game.house.objectAt(c)) {
+        std::optional<Cell> handle;
+        float closest = .23f;
+        for (const auto& w : game.house.walls)
+            for (auto pt : {w.at, wallEnd(w)}) {
+                float dist = std::hypot(pt.x - c.x, pt.z - c.z);
+                if (dist < closest) {
+                    handle = pt;
+                    closest = dist;
+                }
+            }
+        if (drag && drag->editCorner) {
+            drag->end = c;
+            if (in.ctrl) drag->end = {std::round(c.x * 10) / 10, std::round(c.z * 10) / 10};
+            scene.preview = *drag;
+            auto q = game.quote(*drag);
+            valid = scene.valid = q.valid;
+            House next = game.house;
+            if (q.valid && evaluateFree(game, *drag, next).valid) scene.editedWalls = std::move(next.walls);
+            char label[80]{};
+            std::snprintf(label, sizeof(label), "Move %.2f m    ",
+                          std::hypot(c.x - drag->start.x, c.z - drag->start.z));
+            hint = q.valid ? std::string(label) + cash(q.cost) : q.message;
+            if (in.release) {
+                if (game.build(*drag)) {
+                    play("build");
+                    dirty = true;
+                } else
+                    say(game.message);
+                drag.reset();
+                scene.preview.reset();
+            }
+        } else if (handle) {
+            hint = "Drag to resize or move this corner";
+            ui.pointing = true;
+            if (in.press && !in.release) drag = Plan{Tool::Wall, *handle, *handle, 0, 0, true, true};
+        } else if (auto obj = game.house.objectAt(c)) {
             hint = std::string("Move ") + label(obj->type);
             ui.pointing = true;
             if (in.press) {
@@ -506,7 +543,16 @@ void App::pick(const Input& in) {
             }
         }
         Plan plan{tool, c, c, rotation, 0, true};
-        if (in.press) drag = plan;
+        if (in.press) {
+            plan.rotateDrag = in.shift && isFurniture(tool);
+            drag = plan;
+        }
+        if (drag && drag->rotateDrag) {
+            float dx = p.x - drag->start.x, dz = p.z - drag->start.z;
+            if (std::hypot(dx, dz) > .08f) rotation = rotationFromRadians(std::atan2(dx, dz));
+            plan = *drag;
+            plan.rotation = rotation;
+        }
         if (pickingUp && in.release) {
             pickingUp = false;
             if (glm::distance(pickupPoint, ui.mouse) > 5.f) drag = plan;
@@ -553,8 +599,8 @@ void App::pick(const Input& in) {
                     std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    ", dx, dz);
                 else if (isFurniture(tool)) {
                     auto d = objectSize(tool);
-                    int angle = (int(std::round(rotationRadians(rotation) * 180 / pi)) + 360) % 360;
-                    std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    %d deg    ", d.x, d.z, angle);
+                    float angle = rotationRadians(rotation) * 180 / pi;
+                    std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    %.2f deg    ", d.x, d.z, angle);
                 }
                 hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
             }
@@ -800,7 +846,7 @@ void App::modal() {
         row(1, "Orbit / reset view", "Middle drag or Q, E / Home");
         row(2, "Live / Furnish / Build", "F1 / F2 / F3     B toggles");
         row(3, "Cutaway / move / sell / clone", "V / H / K / Ctrl+E");
-        row(4, "Rotate 90, 45 or 15 degrees", "R / comma, period / Shift+R");
+        row(4, "Free rotate / step 90 or 15", "Shift+left drag / R or Shift+R");
         row(5, "Free placement / precision", "Alt / hold Ctrl for 10 cm");
         row(6, "Actions / queue / go now", "Click / Shift+click / right-click");
         row(7, "Pause / speed / jobs / switch", "Space / 1, 2, 3 / J / Tab");
@@ -865,7 +911,7 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         break;
     }
     if (scene.creator || page == Screen::Build || page == Screen::Live) {
-        if (scene.creator || (page==Screen::Live && dialog==Dialog::None && game.speed))
+        if (scene.creator || (page == Screen::Live && dialog == Dialog::None && game.speed))
             animationTime += float(dt);
         scene.seconds = animationTime;
         for (int i = 0; i < game.count(); ++i) {

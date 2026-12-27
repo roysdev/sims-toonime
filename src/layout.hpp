@@ -4,6 +4,9 @@
 namespace toon {
 // Serialized values 0..3 remain quarter turns. 4..23 encode the five
 // intermediate 15-degree positions in each of the four quadrants.
+// Values starting at 100 store hundredths of a degree. Keep old invalid codes reserved.
+bool validRotation(int rotation);
+int rotationFromRadians(float radians);
 float rotationRadians(int rotation);
 int rotateBy(int rotation, int steps);
 // Positions and sizes in metres. Object anchors always center the mesh on
@@ -21,5 +24,10 @@ bool contains(const Region& region, Cell point);
 bool obstructs(const Wall& wall, Cell a, Cell b);
 double arcLength(const Plan& plan);
 std::vector<Wall> freeEdges(const Plan& plan);
+struct FloorStrip {
+    Cell a, b, c, d;
+    bool includes(Cell point) const;
+};
+std::vector<FloorStrip> enclosedFloors(const House& house);
 Quote evaluateFree(const Game& game, const Plan& plan, House& next);
 } // namespace toon

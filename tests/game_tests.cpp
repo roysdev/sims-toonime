@@ -605,6 +605,48 @@ void precisionPicking() {
     CHECK(std::abs(g.x - 7.1) < .0001 && std::abs(g.z - 9.7) < .0001);
 }
 
+void freeEditing() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    Plan room{Tool::Room, {1.3, 2.1}, {5.5, 5.7}, 0, 0, true};
+    CHECK(g.quote(room).cost == 936 && g.build(room));
+    CHECK(g.build({Tool::Door, {3.5, 5.7}, {}, 0, 0, true}));
+    CHECK(g.build({Tool::Window, {5.5, 4}, {}, 0, 0, true}));
+    Plan resize{Tool::Wall, room.end, {6.5, 6.2}, 0, 0, true, true};
+    int funds = g.funds;
+    CHECK(g.quote(resize).cost == 180 && g.build(resize) && g.funds == funds - 180);
+    for (auto w : g.house.walls) {
+        if (w.type == Tool::Door) CHECK(w.length == 1 && std::abs(w.at.z - 6.2f) < .001f);
+        if (w.type == Tool::Window) CHECK(w.length == 1 && std::abs(w.at.x - 6.5f) < .001f);
+    }
+    CHECK(g.undo() && g.funds == funds);
+    g.funds = 0;
+    CHECK(!g.build(resize) && g.funds == 0);
+    g.funds = funds;
+    CHECK(g.redo());
+    int angle = rotationFromRadians(23 * 3.14159265f / 180);
+    CHECK(rotateBy(rotateBy(angle, 1), -1) == angle);
+    CHECK(std::abs(rotationRadians(angle) - .40142573f) < .00001f);
+    CHECK(g.build({Tool::Chair, {3.5, 4.1}, {}, angle, 0, true}));
+    CHECK(g.interact({3.5, 4.1}));
+    g.tick(5);
+    CHECK(g.activity() == Tool::Chair);
+    TestSave save;
+    CHECK(g.save(save.path));
+    Game loaded;
+    CHECK(loaded.load(save.path) && loaded.house.objects.back().rotation == angle);
+    Game shape;
+    CHECK(shape.buy(0, 0));
+    CHECK(shape.build({Tool::Curve, {3, 5}, {7, 5}, 2, 0, true}));
+    CHECK(enclosedFloors(shape.house).empty());
+    CHECK(shape.build({Tool::Wall, {3, 5}, {7, 5}, 0, 0, true}));
+    auto strips = enclosedFloors(shape.house);
+    CHECK(!strips.empty());
+    CHECK(std::any_of(strips.begin(), strips.end(),
+                      [](auto& s) { return s.includes({5, 4}) || s.includes({5, 6}); }));
+    CHECK(shape.undo() && enclosedFloors(shape.house).empty());
+}
+
 void angledFurniture() {
     std::array<bool, 24> seen{};
     for (int step = 0; step < 24; ++step) {
@@ -752,6 +794,7 @@ int main() {
         metricConstruction();
         metricResidents();
         precisionPicking();
+        freeEditing();
         angledFurniture();
         curvedWalls();
         std::cout << "Daybloom gameplay tests passed.\n";

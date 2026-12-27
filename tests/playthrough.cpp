@@ -27,13 +27,14 @@ void App::smoke(const fs::path& directory) {
     auto require = [](bool value, std::source_location line = std::source_location::current()) {
         if (!value) throw std::runtime_error("UI smoke test failed on line " + to_string(line.line()));
     };
-    auto worldClick = [&](glm::vec3 pos, bool down = true, bool up = true) {
+    auto worldClick = [&](glm::vec3 pos, bool down = true, bool up = true, bool shift = false) {
         auto pixel = projectPixel(matrix, pos, {w, h});
         require(pixel.has_value());
         auto ray = pointerRay(matrix, *pixel, {w, h});
         require(glm::length(glm::cross(pos - ray.start, glm::normalize(ray.delta))) < .002f);
         Input event;
         event.mouse = *pixel;
+        event.shift = shift;
         event.press = down;
         event.release = up;
         frame(w, h, event, 0);
@@ -101,6 +102,14 @@ void App::smoke(const fs::path& directory) {
     if (!(game.house.metric && game.house.walls.size() == 4 && game.funds == 17264))
         throw std::runtime_error("Room placement failed, balance " + to_string(game.funds));
     capture("room");
+    toggleMove();
+    worldClick({7.45f, 0, 6.9f}, true, false);
+    require(drag && drag->editCorner);
+    worldClick({8.45f, 0, 7.4f}, false, true);
+    require(std::abs(game.house.regions.front().width - 5.2f) < .001f);
+    capture("resized");
+    require(game.undo() && game.funds == 17264);
+    toggleMove();
     chooseTool(Tool::Door);
     worldClick({5.13f, 0, 6.9f});
     require(game.house.walls.size() == 6);
@@ -115,6 +124,12 @@ void App::smoke(const fs::path& directory) {
     require(!chainStart);
     key(GLFW_KEY_F2);
     require(section == 1 && screen == Screen::Build);
+    worldClick({5.25f, 0, 4.96f}, true, false, true);
+    worldClick({5.64073f, 0, 5.88050f}, false, true, true);
+    require(game.house.objects.size() == 1 &&
+            std::abs(rotationRadians(game.house.objects[0].rotation) - .40143f) < .001f);
+    require(game.undo());
+    rotation = 0;
     key(GLFW_KEY_PERIOD);
     require(rotation == rotateBy(0, 3));
     worldClick({5.25f, 0, 4.96f});

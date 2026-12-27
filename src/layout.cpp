@@ -25,6 +25,10 @@ Cell rightAxis(int rotation) {
         result[18] = {0, 1};
         return result;
     }();
+    if (rotation >= 100) {
+        float a = rotationRadians(rotation);
+        return {std::cos(a), -std::sin(a)};
+    }
     return axes[stepIndex(rotation)];
 }
 Cell operator+(Cell a, Cell b) {
@@ -233,16 +237,31 @@ float insertRun(House& house, Wall wall) {
 }
 } // namespace
 
+bool validRotation(int r) {
+    return (r >= 0 && r < 24) || (r >= 100 && r < 36100);
+}
+int rotationFromRadians(float radians) {
+    if (!std::isfinite(radians)) return -1;
+    const int value = (int(std::round(std::fmod(radians, 2 * std::numbers::pi_v<float>) * 18000 /
+                                      std::numbers::pi_v<float>)) +
+                       36000) %
+                      36000;
+    if (value % 1500 == 0) return rotateBy(0, value / 1500);
+    return 100 + value;
+}
 float rotationRadians(int rotation) {
+    if (rotation >= 100) return (rotation - 100) * std::numbers::pi_v<float> / 18000;
     return stepIndex(rotation) * std::numbers::pi_v<float> / 12;
 }
 int rotateBy(int rotation, int steps) {
+    if (rotation >= 100)
+        return rotationFromRadians(rotationRadians(rotation) + (steps % 24) * std::numbers::pi_v<float> / 12);
     const int index = (stepIndex(rotation) + steps % 24 + 24) % 24;
     return index % 6 == 0 ? index / 6 : 4 + (index / 6) * 5 + index % 6 - 1;
 }
 Cell footprint(Tool type, int rotation) {
     // Keep legacy anchors independent of trigonometric roundoff across platforms.
-    const int nearestQuarter = (stepIndex(rotation) + 3) / 6;
+    const int nearestQuarter = rotation >= 100 ? (rotation - 100 + 4500) / 9000 : (stepIndex(rotation) + 3) / 6;
     if (type == Tool::Bed || type == Tool::Sofa || type == Tool::Table || type == Tool::Dresser)
         return nearestQuarter % 2 ? Cell{1, 2} : Cell{2, 1};
     return {1, 1};
@@ -332,12 +351,196 @@ std::vector<Wall> freeEdges(const Plan& p) {
     return {};
 }
 
+bool FloorStrip::includes(Cell p) const {
+    if (p.z < a.z || p.z > d.z) return false;
+    float t = (p.z - a.z) / (d.z - a.z);
+    return p.x >= a.x + (d.x - a.x) * t && p.x <= b.x + (c.x - b.x) * t;
+}
+
+// Traverse each directed edge once. Keeping the next clockwise turn at a
+// junction separates rooms sharing a wall and leaves the exterior winding negative.
+std::vector<FloorStrip> enclosedFloors(const House& house) {
+    std::vector<FloorStrip> strips;
+    if (!house.metric) return strips;
+    struct Edge {
+        int from, to;
+        float heading;
+        bool visited = false;
+    };
+    std::vector<Edge> edges;
+    std::vector<Cell> points;
+    std::vector<std::vector<int>> branches;
+    auto node = [&](Cell p) {
+        for (size_t i = 0; i < points.size(); ++i)
+            if (length(points[i] - p) < epsilon) return int(i);
+        points.push_back(p);
+        branches.emplace_back();
+        return int(points.size() - 1);
+    };
+    for (auto& w : house.walls) {
+        if (w.type != Tool::Wall && w.type != Tool::Window && w.type != Tool::Door) continue;
+        int a = node(w.at), b = node(wallEnd(w));
+        if (a == b) continue;
+        Cell d = points[b] - points[a];
+        branches[a].push_back(int(edges.size()));
+        edges.push_back({a, b, std::atan2(d.z, d.x)});
+        branches[b].push_back(int(edges.size()));
+        edges.push_back({b, a, std::atan2(-d.z, -d.x)});
+    }
+    for (auto& outgoing : branches)
+        std::sort(outgoing.begin(), outgoing.end(),
+                  [&](int a, int b) { return edges[a].heading < edges[b].heading; });
+    for (int start = 0; start < int(edges.size()); ++start) {
+        if (edges[start].visited) continue;
+        std::vector<Cell> loop;
+        std::vector<float> heights;
+        float area = 0;
+        int h = start;
+        do {
+            auto& edge = edges[h];
+            edge.visited = true;
+            Cell a = points[edge.from], b = points[edge.to];
+            area += cross(a, b);
+            loop.push_back(a);
+            heights.push_back(a.z);
+            auto& row = branches[edge.to];
+            auto it = std::find(row.begin(), row.end(), h ^ 1);
+            h = *(it == row.begin() ? row.end() - 1 : it - 1);
+        } while (h != start);
+        if (area <= epsilon) continue;
+        std::sort(heights.begin(), heights.end());
+        // Trapezoids between successive endpoint heights cover concave
+        // outlines and arc chords exactly, with no permanent raster grid.
+        for (size_t j = 1; j < heights.size(); ++j) {
+            float z0 = heights[j - 1], z1 = heights[j], mid = (z0 + z1) * .5f;
+            if (z1 - z0 < epsilon) continue;
+            std::vector<std::pair<float, float>> cuts;
+            for (size_t k = 0; k < loop.size(); ++k) {
+                Cell a = loop[k], b = loop[(k + 1) % loop.size()];
+                if ((a.z < mid) == (b.z < mid)) continue;
+                float slope = (b.x - a.x) / (b.z - a.z);
+                cuts.emplace_back(a.x + (z0 - a.z) * slope, a.x + (z1 - a.z) * slope);
+            }
+            std::sort(cuts.begin(), cuts.end(),
+                      [](auto a, auto b) { return a.first + a.second < b.first + b.second; });
+            for (size_t k = 1; k < cuts.size(); k += 2) {
+                auto [x0, x1] = cuts[k - 1];
+                auto [x2, x3] = cuts[k];
+                if (x2 + x3 - x0 - x1 < epsilon) continue;
+                strips.push_back({{x0, z0}, {x2, z0}, {x3, z1}, {x1, z1}});
+            }
+        }
+    }
+    return strips;
+}
+namespace {
+Quote moveCorner(const Game& game, const Plan& p, House& h) {
+    Cell delta = p.end - p.start;
+    if (length(delta) < epsilon) return invalid("Drag a wall endpoint.");
+    auto near = [](float a, float b) { return std::abs(a - b) < epsilon; };
+    std::vector<Box> rooms;
+    for (auto& r : h.regions) {
+        if (r.type != Tool::Room) continue;
+        Box old = bounds(r);
+        bool left = near(p.start.x, old.lo.x), top = near(p.start.z, old.lo.z);
+        if (!(left || near(p.start.x, old.hi.x)) || !(top || near(p.start.z, old.hi.z))) continue;
+        rooms.push_back(old);
+        if (left) r.at.x += delta.x;
+        if (top) r.at.z += delta.z;
+        r.width += left ? -delta.x : delta.x;
+        r.depth += top ? -delta.z : delta.z;
+        if (r.width < 1 || r.depth < 1 || poolOverlap(h, bounds(r)))
+            return invalid("Keep rooms clear and at least 1 m wide.");
+    }
+    auto map = [&](Cell a) {
+        Cell b = a;
+        if (length(a - p.start) < epsilon) return p.end;
+        for (auto box : rooms) {
+            if (near(a.x, p.start.x) && a.z >= box.lo.z - epsilon && a.z <= box.hi.z + epsilon)
+                b.x = a.x + delta.x;
+            if (near(a.z, p.start.z) && a.x >= box.lo.x - epsilon && a.x <= box.hi.x + epsilon)
+                b.z = a.z + delta.z;
+        }
+        return b;
+    };
+    // Openings stay rigid. Their jambs are anchors for adjoining wall runs.
+    std::vector<std::pair<Cell, Cell>> jambs;
+    for (auto& w : h.walls)
+        if (w.type == Tool::Window || w.type == Tool::Door) {
+            Cell a = w.at, b = wallEnd(w), u = map(a), v = map(b);
+            if (length((v - u) - (b - a)) > epsilon) {
+                if (rooms.empty()) {
+                    Cell d = length(a - p.start) < epsilon ? u - a : v - b;
+                    u = a + d;
+                    v = b + d;
+                } else {
+                    if (dot(v - u, b - a) < w.length * w.length - epsilon)
+                        return invalid("Leave room for the opening.");
+                    if (length(a - p.start) < epsilon)
+                        v = u + (b - a);
+                    else
+                        u = v - (b - a);
+                }
+            }
+            jambs.emplace_back(a, u);
+            jambs.emplace_back(b, v);
+        }
+    auto move = [&](Cell a) {
+        for (auto [old, pos] : jambs)
+            if (length(old - a) < epsilon) return pos;
+        return map(a);
+    };
+    double before = 0, after = 0;
+    bool changed = false;
+    for (auto& w : h.walls) {
+        Cell oldEnd = wallEnd(w), a = move(w.at), b = move(oldEnd);
+        before += w.length;
+        if (length(w.at - a) < epsilon && length(oldEnd - b) < epsilon) continue;
+        changed = true;
+        Cell d = b - a;
+        if (length(d) < .01f || (!rooms.empty() && dot(d, axis(w)) < epsilon))
+            return invalid("Leave room for connected walls and openings.");
+        if (!validPoint(a, game.size()) || !validPoint(b, game.size()))
+            return invalid("Keep the wall inside the lot.");
+        if ((w.type == Tool::Window || w.type == Tool::Door) && !near(length(d), w.length))
+            return invalid("Opening blocked.");
+        w.at = a;
+        w.length = length(d);
+        w.angle = std::atan2(d.z, d.x);
+        w.alongX = true;
+        for (auto& obj : h.objects)
+            if (intersects(oriented(obj), a, b, epsilon)) return invalid("Furniture blocks this wall.");
+        for (auto& r : h.regions)
+            if (r.type == Tool::Pool && cuts(bounds(r), w)) return invalid("Pool in the way.");
+        for (auto& s : h.surfaces)
+            if (s.type == Tool::Pool && cuts({s.at, s.at + Cell{1, 1}}, w)) return invalid("Pool in the way.");
+        for (int i = 0; i < game.count(); ++i)
+            if (distanceTo({game.member(i).x, game.member(i).z}, w) < .12f)
+                return invalid("Move your resident first.");
+    }
+    if (!changed) return invalid("Choose a wall endpoint.");
+    House rebuilt;
+    for (bool openings : {true, false})
+        for (auto& w : h.walls) {
+            if ((w.type == Tool::Window || w.type == Tool::Door) != openings) continue;
+            float added = insertRun(rebuilt, w);
+            if (openings && added < w.length - epsilon) return invalid("Openings would overlap.");
+            after += added;
+        }
+    h.walls.swap(rebuilt.walls);
+    if (h.walls.size() > 2048) return invalid("Wall limit reached.");
+    return {true, std::max(0, int(std::ceil((after - before) * price(Tool::Wall) - epsilon))), {}};
+}
+} // namespace
+
 Quote evaluateFree(const Game& game, const Plan& p, House& house) {
     const int n = game.size();
     if (!n || !validPoint(p.start, n) || !validPoint(p.end, n)) return invalid("Keep the edit inside the lot.");
-    if (p.rotation < 0 || p.rotation > (isFurniture(p.tool) ? 23 : 3)) return invalid("Invalid orientation.");
+    if (isFurniture(p.tool) ? !validRotation(p.rotation) : (p.rotation < 0 || p.rotation > 3))
+        return invalid("Invalid orientation.");
     Cell a = p.start, b = p.end;
     auto t = p.tool;
+    if (p.editCorner && p.tool == Tool::Wall) return moveCorner(game, p, house);
     if (t == Tool::Sell) {
         for (auto it = house.objects.begin(); it != house.objects.end(); ++it)
             if (contains(*it, a)) {
@@ -419,6 +622,8 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
         if (house.regions.size() >= 1024) return invalid("Surface limit reached.");
         if (t == Tool::FloorPaint && !supported(house, area)) return invalid("Paint within an existing floor.");
         if (t == Tool::Pool) {
+            for (auto& strip : enclosedFloors(house))
+                if (strip.includes((area.lo + area.hi) * .5f)) return invalid("Build pools outside.");
             if (occupied(game, area)) return invalid("Move your resident first.");
             for (auto& obj : house.objects)
                 if (overlaps(oriented(obj), oriented(area))) return invalid("Clear the pool area.");

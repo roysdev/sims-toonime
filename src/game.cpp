@@ -688,6 +688,20 @@ Quote Game::evaluateStarter(House& next, bool furnished) const {
         preview.house = std::move(step);
     }
     if (funds < cost) return {false, cost, "Not enough household funds."};
+    if (house.metric && furnished) {
+        // Offset the dining chair and lamp within their existing clearances.
+        preview.house.metric = true;
+        for (auto type : {Tool::Chair, Tool::Lamp}) {
+            auto it = std::find_if(preview.house.objects.begin(), preview.house.objects.end(),
+                                   [&](auto& o) { return o.type == type; });
+            if (it == preview.house.objects.end()) continue;
+            auto c = centerOf(*it);
+            c.x += .035f;
+            preview.moveFree(
+                it->at, {type, c, c, rotationFromRadians(type == Tool::Chair ? .40142573f : -.17f), 0, true},
+                true);
+        }
+    }
     next = std::move(preview.house);
     next.metric = house.metric;
     return {true, cost, {}};
@@ -1323,7 +1337,8 @@ bool Game::valid() const {
     }
     std::fill(tiles.begin(), tiles.end(), false);
     for (const Object& obj : house.objects) {
-        if (!isFurniture(obj.type) || obj.rotation < 0 || obj.rotation > (house.metric ? 23 : 3)) return false;
+        if (!isFurniture(obj.type) || !validRotation(obj.rotation) || (!house.metric && obj.rotation > 3))
+            return false;
         if (house.metric) {
             const Cell center = centerOf(obj), dims = dimensions(obj.type, obj.rotation);
             if (!boundary({center.x - dims.x * .5f, center.z - dims.z * .5f}) ||
@@ -1440,7 +1455,7 @@ bool Game::save(const std::filesystem::path& path) {
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 5\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 6\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -1501,7 +1516,7 @@ bool Game::load(const std::filesystem::path& path) {
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 5) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 6) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.person.name) >> g.person.female >> g.person.skin >> g.person.hair >>
               g.person.outfit))
@@ -1543,6 +1558,7 @@ bool Game::load(const std::filesystem::path& path) {
     if (!readCount(g.house.objects, g.house.metric ? 4096 : n * n)) return false;
     for (Object& o : g.house.objects) {
         if (!(in >> o.at.x >> o.at.z >> tool >> o.rotation)) return false;
+        if (version < 6 && o.rotation > 23) return false;
         o.type = static_cast<Tool>(tool);
     }
     if (version >= 4) {
