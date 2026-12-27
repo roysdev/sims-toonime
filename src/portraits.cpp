@@ -53,14 +53,8 @@ void rasterize(std::vector<V>& color, std::vector<float>& depth, const Vertex& a
 }
 
 std::vector<unsigned char> thumbnail(const Character& person) {
-    Game portrait;
-    portrait.person = person;
-    SceneOptions view;
-    view.creator = true;
-    view.meshOnly = true;
-    view.creatorYaw = .12f;
     std::vector<Vertex> mesh;
-    drawScene(mesh, portrait, view);
+    drawAnimeHead(mesh,person,{0,1.46f,0},glm::mat3(1),0,false,false);
 
     float crown = .01f;
     for (const auto& v : mesh)
@@ -97,11 +91,6 @@ void Portraits::draw(Renderer& renderer, UI& ui, const Game& game, int index, fl
     const Character& p = game.member(index).person;
     const Rect frame{x - radius, y - radius, radius * 2, radius * 2};
     ui.disk(x, y, radius + 2, Color(outfitColor(p.outfit), 1));
-    if (p.studioModel) {
-        float left = p.female ? 0.f : .5f;
-        ui.image(7, frame, radius, left, left + .5f);
-        return;
-    }
     Look look{p.female, p.skin, p.hair, p.outfit, p.hairStyle, p.outfitStyle, p.build, p.face};
     int slot = 8 + index;
     if (cached[index] != look) {

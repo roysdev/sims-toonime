@@ -1,0 +1,31 @@
+# Daybloom residents
+
+Create opens on the A-pose looking straight ahead. Two left turns give the left-facing side view. Live uses the bind pose as the basis for idle, walk, seated, reach, sleep and social poses. The game draws a customizable anime head at the animated head joint. The Meshy body, clothes, shoes, skin weights and walk use an embedded GLB. A generic GLB viewer will show the original baked face.
+
+## Reference files
+
+[Sushi Game Engine's art record](../../sushi-game-engine/Projects/ContainmentZero/source/art/tripo/ART.md) identifies the four guides. The local copies matched its SHA-256 values. Use them for joint positions and silhouette only. The game ships without the images, reference mannequin geometry or reference materials.
+
+| Local guide | SHA-256 |
+| --- | --- |
+| `D:\Quinn_Front.png` | `338B015373D34816F869120608A2F2AFA53835FBA1FB2A4486DC760BF48A90AF` |
+| `D:\Quinn_Side.png` | `E0503634D570581EED0BC1AFFFDEA277E0ADC5DD1EB4398067CBD851028409EB` |
+| `D:\Manny_Front.png` | `B5F2EAA9FE32FCA24639D92D0D86D0BB9C15F4451A7A78EE008BE66C65706A1F` |
+| `D:\Manny_Side.png` | `7B59BA85604306A75A2CE3FE205F64D78B62038338633380196A8C071BFB7953` |
+
+The profile uses the parent-first joint names and axes of the local UE5 mannequin export. Both bodies use the same 161 joints. The fit preserves individual limb lengths, approximates the two projected arm slopes, places knees under the hips and keeps feet on the floor. The generated weights drive major joints. Fingers, helpers, twist and corrective joints do not have separate authored deformation weights.
+
+## Rebuilding the models
+
+The reference file here is `../sushi-game-engine/build-payne-fab/cast/authoring/assets/large_assets/authoring/SKM_Manny.glb`. Provide your own compatible reference on another machine. The fitting tool requires Python with NumPy and SciPy. Use the walking GLB from the Meshy UE5 mannequin rig export. The unposed source uses a T-pose during rigging. The fitted GLB stores an A-pose with Y up and +Z forward in metres.
+
+```powershell
+$reference = "../sushi-game-engine/build-payne-fab/cast/authoring/assets/large_assets/authoring/SKM_Manny.glb"
+python tools/fit_mannequin.py build/florUEWalk.glb $reference large_assets/models/flor-meshy.glb --quinn
+```
+
+To replace the walk, append `--walk path/to/walk.glb`. Export a skinned, in-place GLB with the same local bone axes and names, parent-first joints, linear keys and the intended walk as its first clip. The fitter checks hierarchy, matches joints by name, preserves the fitted bone lengths and scales pelvis motion. The runtime does not read native Unreal packages, FBX files, animation blueprints or arbitrary skeletons. Keep the packed color atlas with the character. The in-game wardrobe tints fabric panels, so the styles share one garment silhouette per body.
+
+| Resident | Meshy reference | Meshy mesh | UE5 rig |
+| --- | --- | --- | --- |
+| Flor | 01a2b778-f376-724b-ae0e-794c6163c9b4 | 01a2b77a-ee26-7710-811e-fca676f9759c | 01a2b786-1297-72b7-90eb-b2e588851c77 |

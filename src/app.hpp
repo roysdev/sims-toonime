@@ -56,7 +56,7 @@ class App {
     std::optional<Cell> moveFrom;
     int galleryPage = 0, world = 0, lot = 0, rotation = 0;
     float animationTime = 0;
-    float yaw = .63f, zoom = 1, previewYaw = .22f, now = 0, until = 0;
+    float yaw = .63f, zoom = 1, previewYaw = 0, now = 0, until = 0;
     Point pan{};
     std::string notice;
     Tool tool = Tool::Room;

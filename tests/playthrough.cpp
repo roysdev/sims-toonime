@@ -53,7 +53,12 @@ void App::smoke(const fs::path& directory) {
     key(GLFW_KEY_ESCAPE);
     click(ui.w * .072f + 175, cy - 44);
     require(screen == Screen::Creator);
+    if (std::filesystem::exists(assets / "models" / "flor-meshy.glb")) require(models.available(true));
+    if (std::filesystem::exists(assets / "models" / "elio-meshy.glb")) require(models.available(false));
     capture("creator");
+    previewYaw = -1.5707963f;
+    capture("quinn-side");
+    previewYaw = 0;
     click(cx + 475, cy - 315);
     require(creatorZoom > 2);
     capture("face");
@@ -71,6 +76,9 @@ void App::smoke(const fs::path& directory) {
     click(cx - 176, cy - 145);
     require(!game.person.female);
     capture("creator-male");
+    previewYaw = -1.5707963f;
+    capture("manny-side");
+    previewYaw = 0;
     click(cx - 421, cy - 145);
     click(cx - 259, cy + 313);
     require(screen == Screen::World);

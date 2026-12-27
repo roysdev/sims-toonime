@@ -6,4 +6,4 @@
 *.daybloom
 *.daybloom.tmp
 large_assets/sounds/*.dat
-
+__pycache__/

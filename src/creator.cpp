@@ -53,7 +53,6 @@ void App::creator(const Input& in) {
                       p.female == (i == 0) ? Style::Filled : Style::Plain)) {
             p.female = !i;
             if (p.name == "Elio" || p.name == "Flor") p.name = i ? "Elio" : "Flor";
-            p.studioModel &= models.available(p.female);
         }
     }
     const char* tabs[] = {"Look", "Wardrobe", "Personality"};
@@ -92,11 +91,6 @@ void App::creator(const Input& in) {
             ui.text(description[i], line.x + 16, line.y + 41, 18, ink);
             if (ui.hit(line)) p.trait = i;
         }
-    } else if (p.studioModel) {
-        ui.text("Studio model", x + 31, y + 365, 29, ink, Font::Bold);
-        ui.text("This resident wears the imported look.", x + 31, y + 419, 21, muted);
-        if (ui.button({x + 31, y + 471, 409, 47}, "Use custom appearance", Style::Filled))
-            p.studioModel = false;
     } else if (creatorTab == 0) {
         step("Frame", p.build, {"Regular", "Slim", "Broad"}, 359);
         step("Face", p.face, {"Oval", "Angular", "Round"}, 412);
@@ -115,9 +109,8 @@ void App::creator(const Input& in) {
                 p.hairStyle = i;
             }
         }
-        if (models.available(p.female) &&
-            ui.button({x + 31, y + 585, 409, 43}, "Use Tripo model", Style::Filled))
-            p.studioModel = true;
+        if (models.available(p.female))
+            ui.text(p.female ? "UE5  /  Quinn A-pose" : "UE5  /  Manny A-pose", x + 31, y + 594, 18, muted);
     }
     bool names = true;
     for (int i = 0; i < game.count(); ++i)
@@ -131,11 +124,11 @@ void App::creator(const Input& in) {
     if (ui.button({cx - 240, cy - 36, 52, 52}, "<", Style::Glass, true, 26)) previewYaw -= .7854f;
     if (ui.button({cx + 188, cy - 36, 52, 52}, ">", Style::Glass, true, 26)) previewYaw += .7854f;
     if (ui.button({cx + 191, y + 34, 96, 39}, creatorZoom > 1 ? "Full view" : "Face", Style::Glass))
-        creatorZoom = creatorZoom > 1 ? 1.f : 2.35f;
+        creatorZoom = creatorZoom > 1 ? 1.f : 4.3f;
     if (in.dragging) previewYaw += in.delta.x * .012f / ui.scale;
     if (!typing && in.key(GLFW_KEY_LEFT)) previewYaw -= .7854f;
     if (!typing && in.key(GLFW_KEY_RIGHT)) previewYaw += .7854f;
-    if (!ui.blocked) creatorZoom = std::clamp(creatorZoom * std::exp(in.scroll * .12f), 1.f, 2.45f);
+    if (!ui.blocked) creatorZoom = std::clamp(creatorZoom * std::exp(in.scroll * .12f), 1.f, 4.6f);
     ui.panel({cx - 298, y + 619, 596, 115}, 25);
     int remove = -1;
     for (int i = 0; i < game.count(); ++i) {
@@ -170,7 +163,7 @@ void App::creator(const Input& in) {
     proj[1][1] *= -1;
     proj[3][0] = 2 * (cx - mid) / ui.w;
     proj[3][1] = -45 / ui.h;
-    float center = .89f + std::min(1.f, (creatorZoom - 1) / 1.35f) * .49f;
-    matrix = proj * glm::lookAt(glm::vec3(0, center + 1.37f, 8), glm::vec3(0, center, 0), glm::vec3(0, 1, 0));
+    float center = .89f + std::min(1.f, (creatorZoom - 1) / 3.3f) * (p.female ? .64f : .76f);
+    matrix = proj * glm::lookAt(glm::vec3(0, center, 8), glm::vec3(0, center, 0), glm::vec3(0, 1, 0));
 }
 } // namespace toon

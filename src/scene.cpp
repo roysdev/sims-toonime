@@ -255,6 +255,7 @@ void animeEye(Mesh eye, float sign, bool blink, const Character& person, V hair,
     if (!blink) {
         eye.puff({-sign * .008f, .008f, .013f}, {.036f, .044f, .004f}, line, 14, 8);
         eye.puff({-sign * .008f, .004f, .017f}, {.03f, .035f, .003f}, iris, 12, 8);
+        eye.puff({-sign * .008f, -.013f, .02f}, {.023f,.013f,.001f}, glm::mix(iris,gold,.55f));
         eye.puff({-sign * .008f, .013f, .02f}, {.018f, .029f, .003f}, ink, 10, 6);
         eye.puff({-.018f, .027f, .025f}, {.011f, .011f, .002f}, white);
         eye.puff({.009f, -.014f, .025f}, {.006f, .005f, .001f}, cream);
@@ -271,13 +272,13 @@ void animeEye(Mesh eye, float sign, bool blink, const Character& person, V hair,
         V p{sign * (.037f + j * .015f), -.064f, -.013f};
         eye.stem(p, p + V{sign * .008f, .016f, 0}, .0025f, blush, .51f);
     }
-    reshape(eye, first, {1, person.face == 1 ? .74f : person.face == 2 ? .994f : .893f, 1});
+    reshape(eye, first, {1.06f, person.face == 1 ? .88f : person.face == 2 ? 1.13f : 1.05f, 1});
 }
 
 void face(Mesh m, const Character& p, float time, V skin, V hair, V shirt, bool sleeping) {
     bool bob = p.female && p.hairStyle == 0;
     auto first = m.out.size();
-    m.puff({0, 0, 0}, {.303f, .316f, .284f}, skin, 24, 16);
+    m.coated(Surface::Skin).puff({0, 0, 0}, {.303f, .316f, .284f}, skin, 24, 16);
     for (size_t i = first; i < m.out.size(); ++i) {
         auto& v = m.out[i];
         V local = glm::transpose(m.axes) * (v.pos - m.origin);
@@ -287,6 +288,7 @@ void face(Mesh m, const Character& p, float time, V skin, V hair, V shirt, bool 
         v.pos = m.origin + m.axes * local;
         v.normal = glm::normalize(v.normal + up * .285f);
     }
+    m.surface=Surface::Hair;
     m.puff({0, .116f, -.069f}, {.337f, .284f, .315f}, hair, 18, 10);
     m.puff({.011f, .247f, .077f}, {.256f, .155f, .168f}, hair, 18, 8);
     m.puff({0, .018f, -.15f}, {.317f, bob ? .359f : .266f, .233f}, hair * .84f, 14, 8);
@@ -748,24 +750,29 @@ void snores(Mesh m, V head, float angle, float time) {
     }
 }
 
-void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& g, const SceneOptions& view) {
+void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& g, const SceneOptions& view,
+                     bool custom) {
     Mesh model = atObject(m, item);
     float time = view.seconds;
     switch (item.type) {
     case Tool::Chair:
     case Tool::Toilet:
     case Tool::Sofa:
-        resident(model.local({0, g.person.female ? -.311f : -.364f, .053f}), g.person, time, false, item.type);
+        if (!custom)
+            resident(model.local({0, g.person.female ? -.311f : -.364f, .053f}), g.person, time, false,
+                     item.type);
         break;
     case Tool::Desk:
-        resident(model.local({0, g.person.female ? -.296f : -.351f, .332f}, yaw(pi)), g.person, time, false,
-                 item.type);
+        if (!custom)
+            resident(model.local({0, g.person.female ? -.296f : -.351f, .332f}, yaw(pi)), g.person, time, false,
+                     item.type);
         break;
     case Tool::Bed: {
         // In bed space the pillow is at -X. Map the resident's local +Z to world up.
         glm::mat3 lying{{0, 0, -1}, {-1, 0, 0}, up};
-        resident(model.local({g.person.female ? .879f : .964f, .764f, 0}, lying), g.person, time, false,
-                 item.type);
+        if (!custom)
+            resident(model.local({g.person.female ? .879f : .964f, .764f, 0}, lying), g.person, time, false,
+                     item.type);
         float breath = .013f * std::sin(time * 2.6f);
         model.box({.318f, .742f + breath, 0}, {1.249f, .438f, .886f}, teal);
         model.box({-.231f, .769f + breath, 0}, {.153f, .429f, .923f}, sky);
@@ -775,7 +782,7 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         break;
     }
     case Tool::Shower:
-        resident(model.local({0, .199f, .042f}), g.person, time, false, item.type);
+        if (!custom) resident(model.local({0, .199f, .042f}), g.person, time, false, item.type);
         for (int i = 0; i < 14; ++i) {
             float phase = std::fmod(time * .55f + i * .351f, 1.f);
             float azimuth = 2.4f * i + phase;
@@ -786,7 +793,7 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         }
         break;
     case Tool::Plant:
-        resident(standing, g.person, time, false, item.type);
+        if (!custom) resident(standing, g.person, time, false, item.type);
         for (int i = 0; i < 6; ++i) {
             float t = std::fmod(time * 1.9f + i / 6.f, 1.f);
             standing.puff({.034f * std::sin(4 * i + t), 1.246f - .686f * t * t, .766f + t * .219f},
@@ -795,10 +802,10 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         break;
     case Tool::Fridge:
         // Turn slightly away from the appliance after getting the snack.
-        resident(standing.local({}, yaw(-pi * .42f)), g.person, time, false, item.type);
+        if (!custom) resident(standing.local({}, yaw(-pi * .42f)), g.person, time, false, item.type);
         break;
     default:
-        resident(standing, g.person, time, false, item.type);
+        if (!custom) resident(standing, g.person, time, false, item.type);
         break;
     }
 }
@@ -1316,7 +1323,7 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
         bool occupied = false;
         if (item.type == Tool::Shower && !view.building)
             for (int i = 0; i < g.count(); ++i)
-                if (g.activeObject(i) == &item && !view.imported(i, g.selected())) occupied = true;
+                if (g.activeObject(i) == &item) occupied = true;
         if (item.type == Tool::Tree)
             tree(model, districts[g.world], .86f, false);
         else
@@ -1475,6 +1482,18 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
     }
 }
 
+void drawAnimeHead(std::vector<Vertex>& vertices, const Character& p, glm::vec3 pivot, glm::mat3 axes,
+                   float time, bool sleeping, bool talking) {
+    Mesh base{vertices, pivot, axes};
+    auto skin = skinColor(p.skin);
+    base.coated(Surface::Skin).stem({0, -.12f, 0}, {0, .05f, 0}, .053f, skin, .9f);
+    auto head = base.local({0, .066f, .023f});
+    auto first = vertices.size();
+    face(head, p, time, skin, hairColor(p.hair), outfitColor(p.outfit), sleeping);
+    if (talking) head.puff({0, -.064f, .10f}, {.012f, .006f + .004f * std::sin(time * 18), .002f}, ink);
+    reshape(head, first, V(1.08f));
+}
+
 Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::mat4& matrix) {
     Lighting light;
     light.inverseViewProjection = glm::inverse(matrix);
@@ -1549,9 +1568,9 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
         bool selected = i == game.selected();
         bool custom = view.imported(i, game.selected());
         Mesh actor = m.local({float(r.x), .042f, float(r.z)}, yaw(r.yaw));
-        const auto* active = custom || view.building ? nullptr : game.activeObject(i);
+        const auto* active = view.building ? nullptr : game.activeObject(i);
         if (active)
-            performActivity(m, actor, *active, r, view);
+            performActivity(m, actor, *active, r, view, custom);
         else if (!custom)
             resident(actor, r.person, view.seconds + i * .527f, r.moving() && game.speed > 0 && !view.building,
                      Tool::Count, r.socializing());

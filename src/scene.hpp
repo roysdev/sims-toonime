@@ -4,6 +4,7 @@
 #include "renderer.hpp"
 
 #include <array>
+#include <glm/mat3x3.hpp>
 #include <optional>
 #include <vector>
 
@@ -30,6 +31,8 @@ struct SceneOptions {
     bool imported(int i, int selected) const { return customModels[i] || (i == selected && customModel); }
 };
 
+void drawAnimeHead(std::vector<Vertex>&, const Character&, glm::vec3 pivot, glm::mat3 axes, float time,
+                   bool sleeping, bool talking);
 Lighting sceneLighting(const Game&, const SceneOptions&, const glm::mat4&);
 glm::vec3 skinColor(int index);
 glm::vec3 hairColor(int index);

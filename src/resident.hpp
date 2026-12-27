@@ -4,7 +4,7 @@
 
 namespace toon {
 
-// Optional, self-contained Tripo exports. Missing residents use drawScene's local model.
+// UE5 mannequin residents with embedded motion. Missing residents use drawScene's local model.
 class ResidentModels {
   public:
     void load(Renderer& renderer, const std::filesystem::path& modelsDir);
@@ -13,7 +13,8 @@ class ResidentModels {
     void draw(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& options) const;
 
   private:
-    std::array<std::vector<Vertex>, 2> models;
+    struct Model;
+    std::array<std::shared_ptr<Model>, 2> models;
 };
 
 } // namespace toon

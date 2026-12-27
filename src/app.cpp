@@ -173,7 +173,7 @@ void App::menu() {
         game.person.outfit = 2;
         creatorTab = 0;
         creatorZoom = 1;
-        previewYaw = .22f;
+        previewYaw = 0;
         world = lot = 0;
         overwrite = true;
         go(Screen::Creator);
@@ -870,7 +870,7 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         scene.seconds = animationTime;
         for (int i = 0; i < game.count(); ++i) {
             auto& p = game.member(i).person;
-            scene.customModels[i] = p.studioModel && models.available(p.female);
+            scene.customModels[i] = models.available(p.female);
         }
         scene.customModel = scene.customModels[game.selected()];
         drawScene(mesh, game, scene);

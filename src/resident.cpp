@@ -1,4 +1,6 @@
 #include "resident.hpp"
+#include "layout.hpp"
+#include <type_traits>
 
 #include <algorithm>
 #include <cmath>
@@ -80,181 +82,336 @@ struct Attribute {
     glm::vec3 vector(size_t i) const { return {channel(i, 0), channel(i, 1), channel(i, 2)}; }
 };
 
-glm::mat4 localTransform(const tinygltf::Node& node) {
-    if (node.matrix.size() == 16) return glm::mat4(glm::make_mat4(node.matrix.data()));
-    glm::mat4 result(1);
-    if (node.translation.size() == 3)
-        result = glm::translate(result, glm::vec3(glm::make_vec3(node.translation.data())));
-    if (node.rotation.size() == 4) {
-        const auto& r = node.rotation;
-        result *= glm::mat4_cast(glm::quat(float(r[3]), float(r[0]), float(r[1]), float(r[2])));
+using V = glm::vec3;
+using M = glm::mat4;
+struct Bone {
+    std::string name;
+    int parent = -1;
+    M bind{1}, inverse{1};
+    std::vector<float> times;
+    std::vector<glm::quat> rotations;
+    std::vector<float> offsets;
+    std::vector<V> positions;
+};
+struct PointWeight {
+    Vertex v{};
+    glm::ivec4 joints{};
+    glm::vec4 weights{};
+    V pigment{};
+};
+struct Rig {
+    std::vector<Bone> bones;
+    std::vector<PointWeight> points;
+    std::vector<unsigned> triangles;
+    std::vector<unsigned char> pixels;
+    int width{}, height{};
+    float duration = 0;
+    int head = 0;
+    V sample(glm::vec2 uv) const {
+        int x = std::clamp(int(uv.x * width), 0, width - 1), y = std::clamp(int(uv.y * height), 0, height - 1);
+        auto p = pixels.data() + 4 * (y * width + x);
+        return V(p[0], p[1], p[2]) / 255.f;
     }
-    if (node.scale.size() == 3) result = glm::scale(result, glm::vec3(glm::make_vec3(node.scale.data())));
-    return result;
-}
 
-struct Import {
-    const tinygltf::Model& model;
-    int slot;
-    std::vector<Vertex> vertices;
-    int image = -1;
-
-    void primitive(const tinygltf::Primitive& p, const glm::mat4& transform) {
-        if (p.mode != TINYGLTF_MODE_TRIANGLES) return;
-        auto attribute = [&](const std::string& name) {
-            auto found = p.attributes.find(name);
-            return found == p.attributes.end() ? -1 : found->second;
+    void read(const tinygltf::Model& model, int slot, Renderer& renderer) {
+        const auto& skin = model.skins.at(0);
+        Attribute matrices(model, skin.inverseBindMatrices, TINYGLTF_TYPE_MAT4);
+        if (matrices.count != skin.joints.size() || matrices.type != TINYGLTF_COMPONENT_TYPE_FLOAT ||
+            matrices.count > 256)
+            throw std::runtime_error("Unexpected inverse bind matrices");
+        std::vector<int> indices(model.nodes.size(), -1);
+        bones.resize(skin.joints.size());
+        for (int i = 0; i < int(bones.size()); ++i) {
+            indices.at(skin.joints[i]) = i;
+            auto& b = bones[i];
+            b.name = model.nodes.at(skin.joints[i]).name;
+            b.name.erase(0, b.name.find_last_of(':') + 1);
+            std::memcpy(glm::value_ptr(b.inverse), matrices.at(i), sizeof(M));
+            b.bind = glm::inverse(b.inverse);
+        }
+        for (int i = 0; i < int(bones.size()); ++i)
+            for (int child : model.nodes.at(skin.joints[i]).children)
+                if (int j = indices.at(child); j >= 0) {
+                    if (j <= i) throw std::runtime_error("Expected parent-first UE5 joints");
+                    bones[j].parent = i;
+                }
+        auto id = [&](std::string_view name) {
+            for (int i = 0; i < int(bones.size()); ++i)
+                if (bones[i].name == name) return i;
+            throw std::runtime_error("Missing UE5 joint " + std::string(name));
         };
-        const Attribute position(model, p.attributes.at("POSITION"), TINYGLTF_TYPE_VEC3);
-        const Attribute normal(model, attribute("NORMAL"), TINYGLTF_TYPE_VEC3);
-        const Attribute indices(model, p.indices, TINYGLTF_TYPE_SCALAR);
-        const auto normalTransform = glm::transpose(glm::inverse(glm::mat3(transform)));
-        const int colorId = attribute("COLOR_0");
-        const int shape = colorId >= 0 && model.accessors.at(colorId).type == TINYGLTF_TYPE_VEC4
-                              ? TINYGLTF_TYPE_VEC4
-                              : TINYGLTF_TYPE_VEC3;
-        const Attribute colors(model, colorId, shape);
-        glm::vec3 factor(1);
-        float texture = 0;
-        int uvSet = 0;
-        if (p.material >= 0) {
+        auto chain = [&](std::initializer_list<const char*> names) {
+            int parent = -1;
+            for (auto name : names) {
+                int i = id(name);
+                if (parent >= 0 && bones[i].parent != parent)
+                    throw std::runtime_error("Incompatible mannequin hierarchy");
+                parent = i;
+            }
+        };
+        chain({"root", "pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01",
+               "neck_02", "head"});
+        chain({"clavicle_l", "upperarm_l", "lowerarm_l", "hand_l"});
+        chain({"clavicle_r", "upperarm_r", "lowerarm_r", "hand_r"});
+        chain({"pelvis", "thigh_l", "calf_l", "foot_l", "ball_l"});
+        chain({"pelvis", "thigh_r", "calf_r", "foot_r", "ball_r"});
+        head = id("head");
+        const auto& clip = model.animations.at(0);
+        for (auto& channel : clip.channels) {
+            int joint = indices.at(channel.target_node);
+            if (joint < 0 || channel.target_path == "scale") continue;
+            auto& b = bones[joint];
+            auto& s = clip.samplers.at(channel.sampler);
+            bool rotate = channel.target_path == "rotation";
+            Attribute t(model, s.input, TINYGLTF_TYPE_SCALAR);
+            Attribute a(model, s.output, rotate ? TINYGLTF_TYPE_VEC4 : TINYGLTF_TYPE_VEC3);
+            if (t.count != a.count || s.interpolation != "LINEAR")
+                throw std::runtime_error("Expected linear walk clip");
+            auto& times = rotate ? b.times : b.offsets;
+            for (size_t k = 0; k < t.count; k++) {
+                times.push_back(t.channel(k, 0));
+                if (rotate)
+                    b.rotations.emplace_back(a.channel(k, 3), a.channel(k, 0), a.channel(k, 1),
+                                             a.channel(k, 2));
+                else
+                    b.positions.push_back(a.vector(k));
+            }
+            duration = std::max(duration, times.back());
+        }
+        if (duration <= 0) throw std::runtime_error("Empty walk");
+        const auto& mesh = model.meshes.at(0);
+        int atlas = -1;
+        float top = 0;
+        for (const auto& p : mesh.primitives) {
             const auto& material = model.materials.at(p.material).pbrMetallicRoughness;
-            for (int k = 0; k < 3; ++k)
-                factor[k] = float(material.baseColorFactor.at(k));
-            const auto& base = material.baseColorTexture;
-            if (base.index >= 0) {
-                const int source = model.textures.at(base.index).source;
-                if (source < 0 || (image >= 0 && image != source))
-                    throw std::runtime_error("Expected one embedded base color atlas per resident");
-                image = source;
-                texture = float(slot);
-                uvSet = base.texCoord;
+            int source = model.textures.at(material.baseColorTexture.index).source;
+            if (atlas != -1 && source != atlas) throw std::runtime_error("Expected a packed Meshy atlas");
+            atlas = source;
+            Attribute coords(model, p.attributes.at("POSITION"), TINYGLTF_TYPE_VEC3);
+            Attribute normals(model, p.attributes.at("NORMAL"), TINYGLTF_TYPE_VEC3);
+            Attribute uv(model, p.attributes.at("TEXCOORD_0"), TINYGLTF_TYPE_VEC2);
+            Attribute j(model, p.attributes.at("JOINTS_0"), TINYGLTF_TYPE_VEC4);
+            Attribute w(model, p.attributes.at("WEIGHTS_0"), TINYGLTF_TYPE_VEC4);
+            Attribute index(model, p.indices, TINYGLTF_TYPE_SCALAR);
+            if (index.count % 3 || !index.count || (j.type != 5121 && j.type != 5123))
+                throw std::runtime_error("Invalid joint or triangle data");
+            const auto start = unsigned(points.size());
+            for (size_t i = 0; i < coords.count; ++i) {
+                PointWeight a;
+                a.v = {coords.vector(i),
+                       normals.vector(i),
+                       glm::vec4(1),
+                       {uv.channel(i, 0), uv.channel(i, 1)},
+                       float(slot)};
+                top = std::max(top, a.v.pos.y);
+                for (int k = 0; k < 4; ++k) {
+                    a.joints[k] = j.type == 5121 ? j.at(i)[k] : valueAt<uint16_t>(j.at(i) + k * 2);
+                    if (a.joints[k] >= int(bones.size())) throw std::runtime_error("Missing joint");
+                    a.weights[k] = w.channel(i, k);
+                }
+                points.push_back(a);
+            }
+            for (size_t i = 0; i < index.count; i++) {
+                auto k = index.index(i);
+                if (k >= coords.count) throw std::runtime_error("Missing vertex");
+                triangles.push_back(start + unsigned(k));
             }
         }
-        const Attribute uv(model, attribute("TEXCOORD_" + std::to_string(uvSet)), TINYGLTF_TYPE_VEC2);
-        const size_t count = indices.data ? indices.count : position.count;
-        if (count % 3) throw std::runtime_error("Incomplete GLB triangles");
-        vertices.reserve(vertices.size() + count);
-        for (size_t i = 0; i < count; i += 3) {
-            Vertex tri[3];
-            for (size_t j = 0; j < 3; ++j) {
-                size_t index = indices.index(i + j);
-                // glTF factors and vertex colors are linear. The renderer accepts sRGB tints.
-                glm::vec3 color = factor;
-                if (colors.data) color *= colors.vector(index);
-                color = glm::pow(glm::clamp(color, 0.f, 1.f), glm::vec3(1.f / 2.2f));
-                tri[j] = {glm::vec3(transform * glm::vec4(position.vector(index), 1)),
-                          {},
-                          {color, 1},
-                          texture ? glm::vec2(uv.channel(index, 0), uv.channel(index, 1)) : glm::vec2(0),
-                          texture};
-                if (normal.data) tri[j].normal = normalTransform * normal.vector(index);
-            }
-            const auto side = glm::cross(tri[1].pos - tri[0].pos, tri[2].pos - tri[0].pos);
-            if (!(glm::dot(side, side) > 0)) continue;
-            for (auto& v : tri) {
-                v.normal = glm::normalize(normal.data && glm::dot(v.normal, v.normal) > 0 ? v.normal : side);
-                vertices.push_back(v);
-            }
+        const auto& image = model.images.at(atlas);
+        width = image.width;
+        height = image.height;
+        if (!(top > 0) || image.bits != 8 || image.component != 4 || width < 1 || height < 1 ||
+            image.image.size() != size_t(width) * height * 4)
+            throw std::runtime_error("Invalid Meshy texture or scale");
+        pixels = image.image;
+        // Keep the authored neck and replace the baked photo-like face with a customizable head.
+        float cutoff = bones[head].bind[3].y - .023f;
+        std::vector<unsigned> body;
+        for (size_t i = 0; i < triangles.size(); i += 3) {
+            auto& a = points[triangles[i]].v;
+            auto& b = points[triangles[i + 1]].v;
+            auto& c = points[triangles[i + 2]].v;
+            if ((a.pos.y + b.pos.y + c.pos.y) / 3.f < cutoff)
+                body.insert(body.end(), triangles.begin() + i, triangles.begin() + i + 3);
         }
+        triangles.swap(body);
+        for (auto& point : points)
+            point.pigment = sample(point.v.uv);
+        renderer.upload(slot, width, height, pixels.data());
     }
 
-    void visit(int index, glm::mat4 transform, std::vector<bool>& visited) {
-        const auto& node = model.nodes.at(index);
-        if (visited[index]) throw std::runtime_error("Repeated node in GLB scene");
-        visited[index] = true;
-        transform *= localTransform(node);
-        if (node.mesh >= 0)
-            for (const auto& p : model.meshes.at(node.mesh).primitives)
-                primitive(p, transform);
-        for (int child : node.children)
-            visit(child, transform, visited);
+    template <class T>
+    static T interpolate(const std::vector<float>& ts, const std::vector<T>& values, float t, T fallback) {
+        if (ts.empty()) return fallback;
+        auto i = size_t(std::upper_bound(ts.begin(), ts.end(), t) - ts.begin());
+        if (!i) return values.front();
+        if (i == ts.size()) return values.back();
+        float f = (t - ts[i - 1]) / (ts[i] - ts[i - 1]);
+        if constexpr (std::is_same_v<T, glm::quat>)
+            return glm::slerp(values[i - 1], values[i], f);
+        else
+            return glm::mix(values[i - 1], values[i], f);
     }
 
-    void read(Renderer& renderer) {
-        std::vector<bool> visited(model.nodes.size());
-        const auto& scene = model.scenes.at(std::max(0, model.defaultScene));
-        for (int root : scene.nodes)
-            visit(root, glm::mat4(1), visited);
-        if (vertices.empty()) throw std::runtime_error("No resident triangles");
-        glm::vec3 low = vertices.front().pos, high = low;
-        for (const auto& v : vertices) {
-            low = glm::min(low, v.pos);
-            high = glm::max(high, v.pos);
+    std::vector<M> pose(float seconds, bool walking, bool talking, Tool use, bool reference) const {
+        std::vector<M> delta(bones.size(), M(1));
+        if (reference) return delta;
+        float phase = std::fmod(seconds * 1.85f, duration);
+        const bool seat = use == Tool::Sofa || use == Tool::Chair || use == Tool::Toilet || use == Tool::Desk;
+        const bool reach =
+            use == Tool::Fridge || use == Tool::Sink || use == Tool::Counter || use == Tool::Bookcase;
+        for (size_t i = 0; i < bones.size(); i++) {
+            auto& b = bones[i];
+            M parent = b.parent < 0 ? M(1) : delta[b.parent];
+            if (walking) {
+                M base = b.parent < 0 ? M(1) : bones[b.parent].bind;
+                M local = glm::inverse(base) * b.bind;
+                V tr = interpolate(b.offsets, b.positions, phase, V(local[3]));
+                auto rot = interpolate(b.times, b.rotations, phase, glm::quat_cast(local));
+                delta[i] = parent * base * glm::translate(M(1), tr) * glm::mat4_cast(rot) * b.inverse;
+                continue;
+            }
+            V pivot(b.bind[3]);
+            auto& name = b.name;
+            const float side = name.ends_with("_l") ? 1.f : -1.f;
+            const V x(1, 0, 0), y(0, 1, 0);
+            M turn(1);
+            // Aim the anatomical axis in world space, keeping each mannequin joint's local basis.
+            auto aim = [&](const char* next, V direction) {
+                auto child = std::find_if(bones.begin(), bones.end(), [&](auto& a) { return a.name == next; });
+                auto v = glm::normalize(V(child->bind[3]) - pivot);
+                auto goal = glm::transpose(glm::mat3(parent)) * glm::normalize(direction);
+                return glm::mat4_cast(glm::quat(v, goal));
+            };
+            if (name == "upperarm_l" || name == "upperarm_r") {
+                float lift = reach ? 1.75f : seat ? .44f : talking ? .26f : .02f;
+                turn = aim(side > 0 ? "lowerarm_l" : "lowerarm_r",
+                           {side * .24f, -1, lift + .055f * std::sin(seconds * 2.f)});
+            } else if (name == "lowerarm_l" || name == "lowerarm_r") {
+                float lift = reach ? .46f : seat ? -.17f : talking ? -.6f + .65f * std::sin(seconds * 4) : -1;
+                turn = aim(side > 0 ? "hand_l" : "hand_r", {side * (seat || talking ? -.25f : .07f), lift,
+                                                            reach || seat || talking ? 1.f : .22f});
+            } else if ((name == "thigh_l" || name == "thigh_r") && seat)
+                turn = aim(side > 0 ? "calf_l" : "calf_r", {side * .13f, -.13f, 1});
+            else if ((name == "calf_l" || name == "calf_r") && seat)
+                turn = aim(side > 0 ? "foot_l" : "foot_r", {0, -1, .035f});
+            else if (name == "head")
+                turn = glm::rotate(M(1), .064f * std::sin(seconds * 1.46f), y) *
+                       glm::rotate(M(1),
+                                   talking ? .104f * std::sin(seconds * 5) : .016f * std::sin(seconds * 2), x);
+            else if (name == "spine_01")
+                turn = glm::rotate(M(1), .016f * std::sin(seconds * 2.4f), x);
+            delta[i] = parent * glm::translate(M(1), pivot) * turn * glm::translate(M(1), -pivot);
         }
-        if (!(high.y > low.y)) throw std::runtime_error("Resident has no height");
-        glm::vec3 feet = (low + high) * .5f;
-        feet.y = low.y;
-        for (auto& v : vertices)
-            v.pos = (v.pos - feet) * (1.85f / (high.y - low.y));
-        if (image >= 0) {
-            const auto& atlas = model.images.at(image);
-            if (atlas.bits != 8 || atlas.component != 4 || atlas.width <= 0 || atlas.height <= 0 ||
-                atlas.image.size() != size_t(atlas.width) * atlas.height * 4)
-                throw std::runtime_error("Invalid resident texture");
-            renderer.upload(slot, atlas.width, atlas.height, atlas.image.data());
+        return delta;
+    }
+
+    void append(std::vector<Vertex>& out, const Resident& r, const SceneOptions& view, const Object* item,
+                float time) const {
+        const auto& person = r.person;
+        bool walking = r.moving() && !view.creator && !view.building;
+        Tool use = item ? item->type : Tool::Count;
+        bool seated = use == Tool::Chair || use == Tool::Toilet || use == Tool::Desk || use == Tool::Sofa;
+        auto palette = pose(time, walking, r.socializing(), use, view.creator);
+        float angle = view.creator ? view.creatorYaw : r.yaw;
+        V origin = view.creator ? V(0) : V(r.x, .012f, r.z);
+        if (seated || use == Tool::Bed || use == Tool::Shower) {
+            auto c = centerOf(*item);
+            origin = {c.x, .012f, c.z};
+            angle = rotationRadians(item->rotation);
         }
+        glm::mat3 axes(glm::rotate(M(1), angle, V(0, 1, 0)));
+        if (seated) {
+            origin += axes * V(0, .53f - bones[1].bind[3].y + .064f, use == Tool::Desk ? .33f : .04f);
+            if (use == Tool::Desk) axes = axes * glm::mat3(-1, 0, 0, 0, 1, 0, 0, 0, -1);
+        }
+        if (use == Tool::Bed) {
+            origin += axes * V(.875f, .735f, 0);
+            axes = axes * glm::mat3(0, 0, -1, -1, 0, 0, 0, 1, 0);
+        }
+        if (use == Tool::Shower) origin.y += .19f;
+        std::vector<Vertex> posed;
+        posed.reserve(points.size());
+        const auto outfit = outfitColor(person.outfit);
+        const auto skin = skinColor(person.skin);
+        float width = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;
+        float bottom = 100;
+        for (const auto& a : points) {
+            M skinning(0);
+            for (int i = 0; i < 4; i++)
+                if (a.weights[i] > 0) skinning += palette[a.joints[i]] * a.weights[i];
+            Vertex v = a.v;
+            auto c = a.pigment;
+            // Keep value detail in the atlas while recoloring jacket panels separately from the shirt.
+            bool jacket =
+                person.female ? c.r > c.g * 1.75f && c.g < .51f : c.b > c.r * 1.25f && c.g > c.r * 1.23f;
+            if (v.pos.y > .85f && jacket) {
+                const V neutral = person.female ? V(.78f, .24f, .20f) : V(.17f, .36f, .39f);
+                v.color = {outfit / neutral, 1};
+                if (person.outfitStyle == 1) v.color *= glm::vec4(.72f, .72f, .72f, 1);
+                if (person.outfitStyle == 2 && std::abs(v.pos.x) > .25f) v.color = {V(.98f) / neutral, 1};
+            } else if (v.pos.y > .85f && c.r > c.g * 1.13f && c.g > c.b && c.g > .19f) {
+                v.color = {skin / (person.female ? V(.84f, .59f, .45f) : V(.6f, .37f, .26f)), 1};
+                v.surface = Surface::Skin;
+            }
+            if (v.surface != Surface::Skin) v.surface = Surface::Cloth;
+            v.pos = V(skinning * glm::vec4(v.pos, 1));
+            v.pos.x *= width;
+            bottom = std::min(bottom, v.pos.y);
+            v.normal = glm::normalize(axes * (glm::mat3(skinning) * v.normal));
+            v.pos = axes * v.pos;
+            posed.push_back(v);
+        }
+        if (!item && !view.creator) origin.y -= bottom;
+        out.reserve(out.size() + triangles.size());
+        for (unsigned index : triangles) {
+            auto v = posed[index];
+            v.pos += origin;
+            out.push_back(v);
+        }
+        auto pivot = V(palette[head] * bones[head].bind[3]);
+        pivot.x *= width;
+        drawAnimeHead(out, person, origin + axes * pivot, axes * glm::mat3(palette[head]), time,
+                      use == Tool::Bed, r.socializing());
     }
 };
-
 } // namespace
 
-void ResidentModels::load(Renderer& renderer, const std::filesystem::path& modelsDir) {
+struct ResidentModels::Model : Rig {};
+
+void ResidentModels::load(Renderer& renderer, const std::filesystem::path& dir) {
     for (int i = 0; i < 2; ++i) {
-        models[i].clear();
-        const auto path = modelsDir / (i == 0 ? "flor.glb" : "elio.glb");
+        auto path = dir / (i ? "elio-meshy.glb" : "flor-meshy.glb");
+        models[i].reset();
+        if (!std::filesystem::exists(path)) continue;
         try {
-            if (!std::filesystem::exists(path)) continue;
             tinygltf::TinyGLTF reader;
-            tinygltf::Model model;
-            std::string error, warning;
-            if (!reader.LoadBinaryFromFile(&model, &error, &warning, path.string()))
+            tinygltf::Model source;
+            std::string warning, error;
+            if (!reader.LoadBinaryFromFile(&source, &error, &warning, path.string()))
                 throw std::runtime_error(error);
-            Import mesh{model, 5 + i};
-            mesh.read(renderer);
-            models[i] = std::move(mesh.vertices);
-        } catch (const std::exception& error) {
-            std::cerr << "Using built-in resident for " << path << " (" << error.what() << ")\n";
+            auto model = std::make_shared<Model>();
+            model->read(source, 5 + i, renderer);
+            models[i] = std::move(model);
+        } catch (const std::exception& e) {
+            std::cerr << "Using built-in resident for " << path << " (" << e.what() << ")\n";
         }
     }
 }
-
 bool ResidentModels::available(bool female) const {
-    return !models[female ? 0 : 1].empty();
+    return bool(models[female ? 0 : 1]);
 }
-
-void ResidentModels::draw(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& options) const {
-    if (!options.creator && game.size() <= 0) return;
-    // Keep the same resident indices as drawScene, even when focus moves to a built-in character.
-    for (int i = 0; i < game.count(); ++i) {
-        const auto& resident = game.member(i);
-        if (options.creator) {
-            if (i != game.selected() || !options.customModel) continue;
-        } else if (!options.imported(i, game.selected()) || resident.working()) {
+void ResidentModels::draw(std::vector<Vertex>& out, const Game& game, const SceneOptions& view) const {
+    if (!view.creator && game.size() <= 0) return;
+    for (int i = 0; i < game.count(); i++) {
+        const auto& a = game.member(i);
+        if (view.creator ? i != game.selected() || !view.customModel
+                         : a.working() || !view.imported(i, game.selected()))
             continue;
-        }
-        const bool walking = !options.creator && !options.building && resident.moving() && game.speed > 0;
-        const float stride = walking ? std::sin((options.seconds + i * .527f) * 10) : 0;
-        const float angle = options.creator ? options.creatorYaw : resident.yaw;
-        const float c = std::cos(angle), s = std::sin(angle);
-        const glm::mat3 rotation({c, 0, -s}, {0, 1, 0}, {s, 0, c});
-        const float height = .042f + .055f * std::abs(stride);
-        const glm::vec3 origin =
-            options.creator ? glm::vec3(0) : glm::vec3(float(resident.x), height, float(resident.z));
-        const auto& mesh = models[resident.person.female ? 0 : 1];
-        vertices.reserve(vertices.size() + mesh.size());
-        for (auto v : mesh) {
-            // Static exports have no skeleton. Blend stride smoothly below the hips.
-            if (walking) {
-                const float side = std::clamp(v.pos.x * 12.f, -1.f, 1.f);
-                v.pos.z += side * stride * std::max(0.f, .82f - v.pos.y) * .32f;
-            }
-            v.pos = origin + rotation * v.pos;
-            v.normal = rotation * v.normal;
-            v.surface = Surface::Cloth;
-            vertices.push_back(v);
-        }
+        const auto& rig = models[a.person.female ? 0 : 1];
+        if (rig)
+            rig->append(out, a, view, view.creator || view.building ? nullptr : game.activeObject(i),
+                        view.seconds + i * .43f);
     }
 }
-
 } // namespace toon
