@@ -27,6 +27,11 @@ Hold a right drag in Live and Build and release it to check that the view settle
 
 Check `build-zoomed-out.png` at the farthest Build zoom. The whole lot should remain clear. Start a wall inside a sofa, then click a clear corner. The blocked start should name the sofa and leave no pending segment. Try a shared wall, a tree canopy and a rotated item. Compare Ctrl+Z and Ctrl+Y with the toolbar and check that neither restores a stale wall start.
 
+## Regression checks for changes to the game
+
+Run the [build and tests](../README.md#build-from-source) for Debug and Release. Install Release into a fresh folder before the hidden playthrough. Use separate capture folders for the two revisions. Compare matching filenames, report missing or extra views separately, and inspect visible differences. With the two added lot maps, the playthrough produces 87 PNGs. Compare the same configuration, driver and resolution.
+
+For simulation timing, run `build/Release/household_tests.exe --benchmark`. Scenes 0, 1 and 2 cover a furnished home, an unreachable fridge and autonomy off. Each uses four residents and discards one warm-up day. Compare the median of five simulated days and the 95th percentile per update separately from the Vulkan frame measurements below.
 
 ## Character review
 

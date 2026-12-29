@@ -108,7 +108,7 @@ Flor and Elio use [UE5 mannequin profiles](Characters.md), fitted to the front a
 
 ## Phase 13 · Replace the cast, catalog and neighborhoods
 
-Make the Meshy residents the default across household creation, portraits, Live and all furniture actions. Add Elio and fit both bases to the shared animation set. Preserve skin, build, face, hair, outfit and color choices. Verify sitting, sleeping, reaching and synchronized conversations. Keep a missing-asset fallback during migration.
+Use the Meshy residents across household creation, portraits, Live and all furniture actions. Preserve skin, build, face, hair, outfit and color choices. Verify sitting, sleeping, reaching and synchronized conversations. The migration fallback has been retired. Both [character models](Characters.md) are required at startup.
 
 Convert the remaining bedroom, bathroom, kitchen, living, work and garden items in groups. Check the catalog, collision, previews and use animations together for each group. Extend the same materials to doors, roofs, fences, sidewalks and neighboring homes.
 

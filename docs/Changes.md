@@ -107,3 +107,16 @@ This review organized the ten outstanding changes from VS Code setup through the
 Claude Code committed both startup and the wall changes together. [Haze](../shaders/post.frag) now depends on distance from the lot center as well as camera depth. At [maximum Build zoom](../large_assets/images/screenshots/build-zoomed-out.png), the lot stays clear and the distant landscape softens.
 
 The [wall check](../src/layout.cpp) tests the oriented furniture dimensions and only the new part of a shared run. Tree canopies may cross a wall if the trunk stays at least half a metre away. A blocked first click names the obstacle and leaves the next click free. Toolbar and keyboard undo and redo use the same path.
+
+### 11:27 · Claude Code · Rendering, navigation and simulation audit
+
+| Commits | Change | Regression check |
+| --- | --- | --- |
+| `1f6ae77`, `d3be2ca` | Prefer host-visible device memory, fall back to system memory, reuse the static world and draw transparent panels after solids without writing depth | Move the camera past glass, then edit the lot. Check that the furniture remains visible and the cache refreshes |
+| `3422a06` | Skin both passes on the GPU, share appearance rules with CPU portraits and measure foot contact from the shoes | Check both walks and a customized portrait. A bad GLB must identify the file at startup |
+| `d8197f6` | Cache quarter-metre links and label connected areas so a sealed target can fail before A* | Seal a fridge, then add a door and repeat the order |
+| `51da60f`, `fcc830f` | Keep one world-space layout, migrate tile saves, refund incompatible trees and allow saving mid-stride around corners | Load the legacy tile fixture twice and check for a single refund. Round-trip an active route |
+| `e4d20cb`, `aa55d68` | Share [object definitions](../src/sim/objects.cpp), separate building, navigation, autonomy and actions, and return a result to the caller | Compare hint, menu, cost, effects and save key. A quote must leave the home untouched |
+| `cf32f16` | Record the [frame measurements](Verification.md) with a controlled sync setting | Compare like-for-like runs, including the 95th percentile |
+
+The [phase 2](../large_assets/authoring/reviews/render-phase-2.jpg) and [phase 5](../large_assets/authoring/reviews/render-phase-5.jpg) comparison sheets preserve Claude's before, after and difference views. The right column highlights changed pixels.
