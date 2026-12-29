@@ -66,9 +66,11 @@ One world unit is one metre. The [measurement definitions](../src/measurements.h
 
 Use the [orthographic scale view](../large_assets/images/screenshots/scale.png) to compare counter, doorway and resident heights without perspective distortion.
 
-### 12:05 · Codex · Water at the coast, river and pool
+### 12:05 · Codex · Water at the coast, river and pool · `c0063e4`
 
 [Water shading](Materials.md#water) uses bank distance to blend turquoise shallows with deeper blue. Low angles reflect more sky. Keep the motion broad and avoid bright ripple outlines. Inspect both riverbanks, the bay at dusk and the seam between adjacent pool tiles in the playthrough captures.
+
+Review the [coast](../large_assets/images/screenshots/coast.png), [river](../large_assets/images/screenshots/river.png) and [pools](../large_assets/images/screenshots/pools.png). The three surfaces supply one, two and zero bank distances respectively.
 
 ## December 28, 2026
 
