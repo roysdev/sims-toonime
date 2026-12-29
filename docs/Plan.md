@@ -17,7 +17,7 @@ The first release targets a complete first day. A player can create a household,
 | 5. Live mode | Select residents, walk through openings, use objects, queue and cancel tasks, manage six needs, choose an AI mode, chat and tell jokes | Let a household explore on its own, direct a resident to eat, and verify that a conversation increases friendship |
 | 6. Economy and return | Three careers, individual shifts, two promotions, shared spending, manual save and Continue | Complete an Illustrator shift for $360. Save and load. Verify the balance, layout and household |
 
-The simulation tests are in `tests/game_tests.cpp`. The in-engine playthrough is in `tests/playthrough.cpp`. Screenshots from that test come from the swapchain. The [art guide](ArtPrompts.md) distinguishes concept illustrations from the interactive cottage selector.
+The [lot maps and blueprint](Places.md) show all nine plots and both starter layouts. The simulation tests are in `tests/game_tests.cpp`. The in-engine playthrough is in `tests/playthrough.cpp`. Screenshots from that test come from the swapchain. The [art guide](ArtPrompts.md) distinguishes concept illustrations from the interactive cottage selector.
 
 ## Reference mapping
 

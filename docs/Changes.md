@@ -1,6 +1,12 @@
 # Daybloom development log
 
-This log covers changes missing from the [phase 14 build](Verification.md) at `629063b`. Entries use each chat’s start time in Pacific time. The VS Code session began before phase 14.
+Entries follow the start of each project chat in Pacific time. The commit IDs identify where the work first landed on `main`. A later chat sometimes committed work from an earlier one.
+
+## December 26, 2026
+
+### 21:50 · Codex · The first playable day · `a07a79d`
+
+Create a household, choose land, furnish a home and finish a paid shift. The first six [phases](Plan.md) established the game loop and the [four gallery illustrations](ArtPrompts.md#original-concept-art). The [lot maps and blueprint](Places.md) show today's prices and starter layouts.
 
 ## December 27, 2026
 

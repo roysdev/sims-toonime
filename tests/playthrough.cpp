@@ -158,8 +158,19 @@ void App::smoke(const fs::path& directory) {
     click(cx - 259, cy + 313);
     require(screen == Screen::World);
     capture("worlds");
+    // Visit the other two districts before buying Shell Lane. Returning to the
+    // world picker must leave the household budget intact and reset lot choice.
+    for (int district : {1, 2}) {
+        click(cx + (district - 1) * 365, cy);
+        require(screen == Screen::Lot && world == district && lot == 0);
+        capture(district == 1 ? "lots-maple" : "lots-peachbank");
+        click(cx - 204, cy - 70);
+        require(lot == 1);
+        key(GLFW_KEY_ESCAPE);
+        require(screen == Screen::World && game.funds == 20000);
+    }
     click(cx - 350, cy);
-    require(screen == Screen::Lot);
+    require(screen == Screen::Lot && world == 0 && lot == 0);
     capture("lots");
     click(cx + 276, cy + 256);
     require(screen == Screen::Build && game.funds == 18200);
