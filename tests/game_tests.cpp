@@ -225,6 +225,24 @@ void movement() {
     CHECK(resumed.current().cell()==Cell{10,10} && !resumed.current().moving());
 }
 
+// This path touches the corner of the flowers exactly. Rounding partway along it must not
+// make the household impossible to save.
+void savingBesideCorners() {
+    Game g;
+    manualControl(g);
+    CHECK(g.buy(0, 0) && g.build({Tool::Flowers, {10.5, 6.5}}));
+    g.current().x = 7.875;
+    g.current().z = 9.875;
+    CHECK(g.interact({10.125, 5.875}));
+    TestSave save;
+    int saves = 0;
+    for (; g.current().moving(); ++saves) {
+        CHECK(g.save(save.path));
+        g.tick(1 / 60.);
+    }
+    CHECK(saves > 60 && g.current().cell() == Cell{10, 5});
+}
+
 void needs() {
     Game g;
     manualControl(g);
@@ -1113,6 +1131,7 @@ int main(int argc, char** argv) {
         relocation();
         starterHome();
         movement();
+        savingBesideCorners();
         needs();
         timedActions();
         automaticCare();

@@ -1416,12 +1416,17 @@ bool Game::valid() const {
             if (cmd.partner.value < -1 || (cmd.partner && indexOf(cmd.partner) < 0) || cmd.partner == r.id ||
                 (!inside(cmd.at, n) && !house.objectAt(cmd.at)))
                 return false;
+        // Someone partway along a stretch is on a line that was clear when it was planned. Rounding
+        // can put them just inside a corner that the line touches, so only check what lies ahead.
+        bool underway = r.segmentLeft > 0;
         Cell previous{r.x, r.z};
-        if (!vacant(house, previous)) return false;
+        if (!underway && !vacant(house, previous)) return false;
         for (const Cell& step : r.route) {
             const Cell point{step.x + .5f, step.z + .5f};
-            if (!inside(point, n) || !vacant(house, point) || !clearWalk(house, previous, point)) return false;
+            if (!inside(point, n) || !vacant(house, point) || (!underway && !clearWalk(house, previous, point)))
+                return false;
             previous = point;
+            underway = false;
         }
         if (bool(r.action.value) != (r.busy() || r.moving() || r.working()) || r.action.value >= nextAction)
             return false;
