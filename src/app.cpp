@@ -1016,9 +1016,10 @@ void App::modal() {
 }
 void App::buildWorld(const Game* shown, const SceneOptions& view) {
     mesh.clear();
+    residents.clear();
     if (shown) {
         drawScene(mesh, *shown, view);
-        models.draw(mesh.solid, *shown, view);
+        residents = models.pose(*shown, view);
     }
     if (backdrop.update(shown, view)) renderer.setBackdrop(backdrop.mesh);
 }
@@ -1060,11 +1061,6 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         if (scene.creator || (page == Screen::Live && dialog == Dialog::None && game.speed))
             animationTime += float(dt);
         scene.seconds = animationTime;
-        for (int i = 0; i < game.count(); ++i) {
-            auto& p = game.member(i).person;
-            scene.customModels[i] = models.available(p.female);
-        }
-        scene.customModel = scene.customModels[game.selected()];
     }
     buildWorld(world ? &game : nullptr, scene);
     if (dialog != Dialog::None) modal();
@@ -1075,7 +1071,7 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         ui.text(notice, ui.w / 2, top + 21, 19, paper, Font::Bold, .5f);
     }
     if (ui.clicked && !builtThisFrame) play("pop");
-    renderer.draw(mesh, ui.vertices, matrix, sky, sceneLighting(game, scene, matrix), shot);
+    renderer.draw(mesh, residents, ui.vertices, matrix, sky, sceneLighting(game, scene, matrix), shot);
 }
 
 } // namespace toon

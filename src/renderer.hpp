@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include <glm/gtc/type_precision.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -87,6 +88,28 @@ struct WorldMesh {
     }
 };
 
+// One vertex of a resident model in its bind pose.
+struct SkinVertex {
+    glm::vec3 pos, normal;
+    glm::vec2 uv;
+    glm::vec3 head;  // Relative to the head joint, in units of joint-to-crown height.
+    glm::vec3 masks; // Hair, jacket and cheek regions of the painted atlas.
+    glm::u8vec4 joints;
+    glm::vec4 weights;
+    Surface surface = Surface::Standard;
+};
+
+// One resident in the scene. Matches Pose in resident.vert.
+struct ResidentPose {
+    static constexpr int maxJoints = 192;
+    glm::mat4 world{1};
+    float sole{}, scale{}, headSize{}, torso{1}; // Sole and head heights use the model's own units.
+    int face{}, hairStyle{}, outfitStyle{}, model{};
+    int member{}, unused[3]{};
+    std::array<glm::mat4, maxJoints> joints{};
+};
+static_assert(sizeof(ResidentPose) == 112 + 64 * ResidentPose::maxJoints);
+
 class Renderer {
   public:
     Renderer(GLFWwindow* window, const std::filesystem::path& shaderDirectory);
@@ -103,10 +126,14 @@ class Renderer {
     // Stays in video memory and is drawn with every frame until it is replaced.
     void setBackdrop(const WorldMesh& mesh);
 
+    // Residents refer to models by index, 0 or 1.
+    void setModel(int index, std::span<const SkinVertex> vertices, std::span<const unsigned> triangles);
+
     // UI triangles use framebuffer pixels from top left.
     // World projection must use Vulkan Y orientation and the [0,1] depth range.
-    void draw(const WorldMesh& moving, std::span<const Vertex> ui, const glm::mat4& viewProjection,
-              glm::vec4 clearColor, const Lighting& light, const std::string& screenshot = {});
+    void draw(const WorldMesh& moving, std::span<const ResidentPose> residents, std::span<const Vertex> ui,
+              const glm::mat4& viewProjection, glm::vec4 clearColor, const Lighting& light,
+              const std::string& screenshot = {});
 
   private:
     struct Impl;

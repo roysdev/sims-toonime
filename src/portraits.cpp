@@ -68,14 +68,12 @@ void rasterize(std::vector<V>& color, std::vector<float>& depth, const Vertex& a
 std::vector<unsigned char> thumbnail(const ResidentModels& models, const Character& person) {
     std::vector<Vertex> mesh;
     auto atlas = models.portrait(mesh, person);
-    if (atlas.pixels.empty()) drawAnimeHead(mesh, person, {0, 1.46f, 0}, glm::mat3(1), 0, false, false);
-
     float crown = .01f;
     for (const auto& v : mesh)
         crown = std::max(crown, v.pos.y);
-    const float scale = samples / ((atlas.pixels.empty() ? .243f : .202f) * crown);
+    const float scale = samples / (.202f * crown);
     for (auto& v : mesh) {
-        v.pos.x = samples * (atlas.pixels.empty() ? .48f : person.female ? .54f : .51f) + v.pos.x * scale;
+        v.pos.x = samples * (person.female ? .54f : .51f) + v.pos.x * scale;
         v.pos.y = samples * .045f + (crown - v.pos.y) * scale;
     }
     std::vector<float> depth(samples * samples, -std::numeric_limits<float>::infinity());

@@ -112,11 +112,7 @@ void App::creator(const Input& in) {
         step("Frame", p.build, {"Regular", "Slim", "Broad"}, 359);
         step("Face", p.face, {"Oval", "Angular", "Round"}, 412);
         palette("Skin tone", 466, p.skin, skinColor);
-        if (models.available(p.female))
-            step("Hairstyle", p.hairStyle, {p.female ? "Bob" : "Side part", "Swept", "Fuller", "Lifted"}, 521);
-        else
-            step("Hairstyle", p.hairStyle,
-                 {p.female ? "Bob" : "Side part", p.female ? "Ponytail" : "Waves", "Long", "Bun"}, 521);
+        step("Hairstyle", p.hairStyle, {p.female ? "Bob" : "Side part", "Swept", "Fuller", "Lifted"}, 521);
         palette("Hair color", 577, p.hair, hairColor);
     } else {
         step("Outfit", p.outfitStyle, {"Classic", "Dark", "Sport"}, 370);
@@ -129,8 +125,7 @@ void App::creator(const Input& in) {
                 p.hairStyle = i;
             }
         }
-        if (models.available(p.female))
-            ui.text(p.female ? "UE5  /  Quinn A-pose" : "UE5  /  Manny A-pose", x + 31, y + 594, 18, muted);
+        ui.text(p.female ? "UE5  /  Quinn A-pose" : "UE5  /  Manny A-pose", x + 31, y + 594, 18, muted);
     }
     bool names = true;
     for (int i = 0; i < game.count(); ++i)

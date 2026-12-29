@@ -134,10 +134,11 @@ struct Renderer::Impl {
     struct Target {
         VkRenderPass pass{};
         VkFramebuffer buffer{};
-        VkPipeline pipeline{};
+        VkPipeline pipeline{}, residents{};
         Image color, depth;
         void reset(VkDevice device) {
             vkDestroyPipeline(device, pipeline, nullptr);
+            vkDestroyPipeline(device, residents, nullptr);
             vkDestroyFramebuffer(device, buffer, nullptr);
             vkDestroyRenderPass(device, pass, nullptr);
             color.reset(device);
@@ -156,6 +157,13 @@ struct Renderer::Impl {
         Buffer buffer;
         uint32_t solid{}, glass{};
     } backdrop, moving;
+    struct Model {
+        Buffer vertices, triangles;
+        uint32_t count{};
+    };
+    std::array<Model, 2> models;
+    static constexpr size_t maxResidents = std::tuple_size_v<decltype(Lighting::residents)>;
+    Buffer poses;
     Buffer staging;
 
     VkSwapchainKHR swapchain{};
@@ -189,6 +197,11 @@ struct Renderer::Impl {
             materialMaps.reset(device);
             backdrop.buffer.reset(device);
             moving.buffer.reset(device);
+            for (auto& model : models) {
+                model.vertices.reset(device);
+                model.triangles.reset(device);
+            }
+            poses.reset(device);
             staging.reset(device);
             vkDestroyDevice(device, nullptr);
         }
@@ -317,13 +330,16 @@ struct Renderer::Impl {
             {2, sampled, 1, frag, nullptr},
             {3, sampled, 1, frag, nullptr},
             {4, sampled, 1, frag, nullptr},
-            {5, sampled, 1, frag, nullptr}};
+            {5, sampled, 1, frag, nullptr},
+            {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         set.bindingCount = std::size(bindings);
         set.pBindings = bindings;
         check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
               "Create descriptor layout");
-        VkDescriptorPoolSize sizes[] = {{sampled, slotCount + 4}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
+        VkDescriptorPoolSize sizes[] = {{sampled, slotCount + 4},
+                                        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+                                        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
         VkDescriptorPoolCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         desc.maxSets = 1;
         desc.poolSizeCount = std::size(sizes);
@@ -334,6 +350,15 @@ struct Renderer::Impl {
         alloc.descriptorSetCount = 1;
         alloc.pSetLayouts = &descriptorLayout;
         check(vkAllocateDescriptorSets(device, &alloc, &descriptors), "Allocate descriptor set");
+        ensureBuffer(poses, sizeof(ResidentPose) * maxResidents, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const VkDescriptorBufferInfo skeletons{poses.handle, 0, poses.capacity};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = descriptors;
+        write.dstBinding = 6;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &skeletons;
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
 
         VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Projection)};
         VkPipelineLayoutCreateInfo pipeline{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -375,11 +400,13 @@ struct Renderer::Impl {
         check(vkCreateBuffer(device, &info, nullptr, &buffer.handle), "Create buffer");
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device, buffer.handle, &req);
-        // The shadow and scene passes both read every vertex. Write them straight into video memory
-        // where the driver allows it, so the GPU doesn't fetch them across the bus twice.
+        // The shadow and scene passes both read all the geometry. Write it straight into video memory
+        // where the driver allows it, so the GPU doesn't fetch it across the bus twice.
+        constexpr VkBufferUsageFlags geometry = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         buffer.memory = allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                 usage & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-                                                                           : 0);
+                                 usage & geometry ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0);
         check(vkBindBufferMemory(device, buffer.handle, buffer.memory, 0), "Bind buffer");
         void* address{};
         check(vkMapMemory(device, buffer.memory, 0, bytes, 0, &address), "Map buffer");
@@ -813,7 +840,7 @@ struct Renderer::Impl {
     bool srgb() const { return format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB; }
 
     void createPipelines() {
-        Shader vertex(device, shaders / "toon.vert.spv");
+        Shader vertex(device, shaders / "toon.vert.spv"), skinned(device, shaders / "resident.vert.spv");
         Shader fragment(device, shaders / "toon.frag.spv");
         VkBool32 convert = srgb();
         VkSpecializationMapEntry key{0, 0, sizeof(convert)};
@@ -840,6 +867,20 @@ struct Renderer::Impl {
         inputs.pVertexBindingDescriptions = &binding;
         inputs.vertexAttributeDescriptionCount = std::size(attributes);
         inputs.pVertexAttributeDescriptions = attributes;
+        VkVertexInputBindingDescription skinBinding{0, sizeof(SkinVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription skinAttributes[] = {
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SkinVertex, pos)},
+            {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SkinVertex, normal)},
+            {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(SkinVertex, uv)},
+            {3, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SkinVertex, head)},
+            {4, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SkinVertex, masks)},
+            {5, 0, VK_FORMAT_R8G8B8A8_UINT, offsetof(SkinVertex, joints)},
+            {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinVertex, weights)},
+            {7, 0, VK_FORMAT_R32_UINT, offsetof(SkinVertex, surface)}};
+        auto skinInputs = inputs;
+        skinInputs.pVertexBindingDescriptions = &skinBinding;
+        skinInputs.vertexAttributeDescriptionCount = std::size(skinAttributes);
+        skinInputs.pVertexAttributeDescriptions = skinAttributes;
         VkPipelineInputAssemblyStateCreateInfo assembly{
             VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -887,11 +928,19 @@ struct Renderer::Impl {
             check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
                   "Create graphics pipeline");
         };
+        auto compileTarget = [&](Target& target) {
+            compile(target.pipeline, target.pass);
+            stages[0].module = skinned.handle;
+            info.pVertexInputState = &skinInputs;
+            compile(target.residents, target.pass);
+            stages[0].module = vertex.handle;
+            info.pVertexInputState = &inputs;
+        };
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         stages[1].pSpecializationInfo = nullptr;
         // Keep the foremost surface's ink mask in HDR alpha.
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-        compile(scene.pipeline, scene.pass);
+        compileTarget(scene);
         // Glass leaves the depth and ink of whatever is behind it.
         const auto allChannels = attachment.colorWriteMask;
         attachment.colorWriteMask &= ~VkColorComponentFlags(VK_COLOR_COMPONENT_A_BIT);
@@ -909,7 +958,7 @@ struct Renderer::Impl {
         raster.depthBiasEnable = VK_TRUE;
         raster.depthBiasConstantFactor = 1.5f;
         raster.depthBiasSlopeFactor = 1.25f;
-        compile(shadow.pipeline, shadow.pass);
+        compileTarget(shadow);
 
         raster.depthBiasEnable = VK_FALSE;
         blend.attachmentCount = 1;
@@ -987,8 +1036,9 @@ struct Renderer::Impl {
         vkCmdBindVertexBuffers(cmd, 0, 1, &batch.buffer.handle, &offset);
     }
 
-    void draw(const WorldMesh& mesh, std::span<const Vertex> ui, const glm::mat4& viewProjection,
-              glm::vec4 clear, const Lighting& light, const std::string& screenshot) {
+    void draw(const WorldMesh& mesh, std::span<const ResidentPose> residents, std::span<const Vertex> ui,
+              const glm::mat4& viewProjection, glm::vec4 clear, const Lighting& light,
+              const std::string& screenshot) {
         int width{}, height{};
         glfwGetFramebufferSize(window, &width, &height);
         if (width <= 0 || height <= 0) return;
@@ -1013,12 +1063,13 @@ struct Renderer::Impl {
 
         const BackBuffer& image = images[index];
         fill(moving, mesh, ui);
+        if (!residents.empty()) std::memcpy(poses.mapped, residents.data(), residents.size_bytes());
         std::memcpy(frame.mapped, &light, sizeof(light));
 
         begin();
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptors, 0, nullptr);
         const Batch* world[]{&backdrop, &moving};
-        const bool hasWorld = backdrop.solid || moving.solid;
+        const bool hasWorld = backdrop.solid || moving.solid || !residents.empty();
         if (hasWorld) {
             auto drawWorld = [&](Target& target, const glm::mat4& transform) {
                 VkClearValue clearValues[2]{};
@@ -1034,10 +1085,20 @@ struct Renderer::Impl {
                 Projection camera{transform, 0};
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, target.pipeline);
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), &camera);
-                for (const Batch* batch : world) {
-                    if (!batch->solid || (&target == &shadow && light.features.x < .5f)) continue;
-                    bind(*batch);
-                    vkCmdDraw(cmd, batch->solid, 1, 0, 0);
+                if (&target == &scene || light.features.x > .5f) {
+                    for (const Batch* batch : world) {
+                        if (!batch->solid) continue;
+                        bind(*batch);
+                        vkCmdDraw(cmd, batch->solid, 1, 0, 0);
+                    }
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, target.residents);
+                    for (uint32_t i = 0; i < residents.size(); ++i) {
+                        const Model& model = models[residents[i].model];
+                        const VkDeviceSize offset = 0;
+                        vkCmdBindVertexBuffers(cmd, 0, 1, &model.vertices.handle, &offset);
+                        vkCmdBindIndexBuffer(cmd, model.triangles.handle, 0, VK_INDEX_TYPE_UINT32);
+                        vkCmdDrawIndexed(cmd, model.count, 1, 0, 0, i);
+                    }
                 }
                 if (&target == &scene) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, glassPipeline);
@@ -1130,9 +1191,22 @@ void Renderer::setBackdrop(const WorldMesh& mesh) {
     impl->fill(impl->backdrop, mesh);
 }
 
-void Renderer::draw(const WorldMesh& moving, std::span<const Vertex> ui, const glm::mat4& viewProjection,
-                    glm::vec4 clearColor, const Lighting& light, const std::string& screenshot) {
-    impl->draw(moving, ui, viewProjection, clearColor, light, screenshot);
+void Renderer::setModel(int index, std::span<const SkinVertex> vertices, std::span<const unsigned> triangles) {
+    auto& model = impl->models.at(index);
+    if (vertices.empty() || triangles.empty()) throw std::invalid_argument("Empty resident model");
+    impl->wait();
+    impl->ensureBuffer(model.vertices, vertices.size_bytes(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    impl->ensureBuffer(model.triangles, triangles.size_bytes(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    std::memcpy(model.vertices.mapped, vertices.data(), vertices.size_bytes());
+    std::memcpy(model.triangles.mapped, triangles.data(), triangles.size_bytes());
+    model.count = uint32_t(triangles.size());
+}
+
+void Renderer::draw(const WorldMesh& moving, std::span<const ResidentPose> residents, std::span<const Vertex> ui,
+                    const glm::mat4& viewProjection, glm::vec4 clearColor, const Lighting& light,
+                    const std::string& screenshot) {
+    if (residents.size() > Impl::maxResidents) throw std::invalid_argument("Too many residents to draw");
+    impl->draw(moving, residents, ui, viewProjection, clearColor, light, screenshot);
 }
 
 } // namespace toon

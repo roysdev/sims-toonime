@@ -86,7 +86,7 @@ Today a `Tool` value helps identify build tools, furniture and resident activiti
 
 - Use the same evaluator for preview, price and commit in [layout.cpp](../src/layout.cpp) and [game.cpp](../src/game.cpp). Return the proposed change, affected IDs and area, cost and base lot revision. Recheck the revision, funds and occupancy before applying it. Preserve the current cost-delta approach to undo.
 - Replace blanket `resetActions()` calls with targeted checks. Paint changes visuals only. A moved object invalidates its old approach. A new wall can block paths to several unrelated objects. Replan affected walks or interrupt with a reason. Apply the same checks on undo and redo.
-- Share local slot transforms across pathfinding, picking, [procedural characters](../src/scene.cpp) and [imported models](../src/resident.cpp). Keep both legacy grid movement and metric A* during migration. Test diagonal beds, curved walls, doorways and pools.
+- Share local slot transforms across pathfinding, picking, [activity effects](../src/scene.cpp) and [resident poses](../src/resident.cpp). Keep both legacy grid movement and metric A* during migration. Test diagonal beds, curved walls, doorways and pools.
 - After E, storeys can proceed independently of social features. Add a floor ID to spatial records and stair connections between validated landings. Walk upstairs to bed, save on the way, resume and return downstairs. Old homes default to the ground floor.
 
 ## Grow from a household to a neighborhood

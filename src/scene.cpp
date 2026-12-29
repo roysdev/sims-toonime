@@ -253,7 +253,7 @@ ResidentColors residentColors(const Character& p) {
 
 namespace {
 // Apply non-uniform shaping in the part's own frame. Inverse-transpose normals
-// keep the toon light bands and exported mesh consistent after resizing.
+// keep the toon light bands consistent after resizing.
 void reshape(Mesh m, size_t first, V scale) {
     const auto inv = glm::transpose(m.axes);
     for (size_t i = first; i < m.out.size(); ++i) {
@@ -262,323 +262,6 @@ void reshape(Mesh m, size_t first, V scale) {
         if (glm::dot(v.normal, v.normal) > .001f)
             v.normal = glm::normalize(m.axes * ((inv * v.normal) / scale));
     }
-}
-
-// Sweep a curved lock with a tapered point and a narrow painted highlight. Control
-// points live in head space, so each lock follows the head at every orbit angle.
-void lock(Mesh m, V a, V b, V c, float width, V base, float sheen = .21f) {
-    auto point = [&](float t) { return a * ((1 - t) * (1 - t)) + b * (2 * t * (1 - t)) + c * (t * t); };
-    auto side = [&](float t) {
-        V d = glm::mix(b - a, c - b, t);
-        return glm::normalize(V{-d.y, d.x, 0}) * (width * (.65f + .5f * std::sin(pi * t)) * (1.f - t * t));
-    };
-    constexpr V toward{0, 0, 1};
-    auto ridge = [&](float t) { return point(t) + toward * (width * .6f * (1 - t * t)); };
-    for (int i = 0; i < 8; ++i) {
-        float t = i / 8.f, u = (i + 1) / 8.f;
-        for (float s : {-1.f, 1.f}) {
-            V l = point(t) + s * side(t), r = point(u) + s * side(u);
-            V n = glm::normalize(toward + s * .42f * glm::normalize(side(t)));
-            m.tri(l, r, ridge(t), base, n);
-            if (i < 7) m.tri(r, ridge(u), ridge(t), base, n);
-        }
-    }
-    if (sheen > 0) {
-        V shine = glm::mix(base, cream, sheen);
-        float t = .315f;
-        V p = ridge(t) + V{0, 0, .003f};
-        m.tri(p - side(t) * .67f, ridge(t + .069f) + V{0, 0, .005f}, p + side(t) * .59f, shine, toward);
-        m.tri(p - side(t) * .67f, ridge(t - .052f) + V{0, 0, .004f}, p + side(t) * .59f, shine, toward);
-    }
-}
-
-void animeEye(Mesh eye, float sign, bool blink, const Character& person, V hair, V blush) {
-    constexpr V front{0, 0, 1};
-    V line = rgb(0x271829), iris = person.face == 1   ? rgb(0x357177)
-                                   : person.face == 2 ? rgb(0x516099)
-                                                      : rgb(0x975337);
-    const auto first = eye.out.size();
-    auto lid = [&](float u, float curve) {
-        return V{sign * u * .077f, .009f * u + curve * (1 - u * u), .009f - .012f * u * u};
-    };
-    for (int j = 0; j < 8; ++j) {
-        float x = -1 + j * .25f, y = x + .25f;
-        float top = blink ? -.013f : .047f;
-        V a = lid(x, top), b = lid(y, top), c = lid(x, -.034f), d = lid(y, -.034f);
-        if (!blink) {
-            if (j != 0) eye.tri(a, c, b, white, front);
-            if (j != 7) eye.tri(c, b, d, white, front);
-            if (j > 4) eye.quad(c, d, d + V{0, -.004f, 0}, c + V{0, -.004f, 0}, line, front);
-        }
-        float h = person.female ? .015f : .011f;
-        V start = a + V{0, -.003f, .005f}, end = b + V{0, -.003f, .005f};
-        eye.quad(start, end, end + V{0, h * (1 + y * .48f), 0}, start + V{0, h * (1 + x * .48f), 0}, line,
-                 front);
-    }
-    if (!blink) {
-        eye.puff({-sign * .008f, .008f, .013f}, {.036f, .044f, .004f}, line, 14, 8);
-        eye.puff({-sign * .008f, .004f, .017f}, {.03f, .035f, .003f}, iris, 12, 8);
-        eye.puff({-sign * .008f, -.013f, .02f}, {.023f,.013f,.001f}, glm::mix(iris,gold,.55f));
-        eye.puff({-sign * .008f, .013f, .02f}, {.018f, .029f, .003f}, ink, 10, 6);
-        eye.puff({-.018f, .027f, .025f}, {.011f, .011f, .002f}, white);
-        eye.puff({.009f, -.014f, .025f}, {.006f, .005f, .001f}, cream);
-        eye.tri({sign * .044f, .044f, .01f}, {sign * .096f, .035f, .005f}, {sign * .071f, .009f, .009f}, line,
-                front);
-        if (person.female)
-            eye.tri({sign * .065f, .024f, .011f}, {sign * .091f, .013f, .006f}, {sign * .074f, .003f, .011f},
-                    line, front);
-    }
-    float arch = person.face == 1 ? .115f : .098f;
-    lock(eye, {-sign * .062f, .085f, .003f}, {sign * .015f, arch + .029f, .008f}, {sign * .083f, .075f, -.01f},
-         person.female ? .009f : .015f, hair * .65f, 0);
-    for (int j = 0; j < 3; ++j) {
-        V p{sign * (.037f + j * .015f), -.064f, -.013f};
-        eye.stem(p, p + V{sign * .008f, .016f, 0}, .0025f, blush, .51f);
-    }
-    reshape(eye, first, {1.06f, person.face == 1 ? .88f : person.face == 2 ? 1.13f : 1.05f, 1});
-}
-
-void face(Mesh m, const Character& p, float time, V skin, V hair, V shirt, bool sleeping) {
-    bool bob = p.female && p.hairStyle == 0;
-    auto first = m.out.size();
-    m.coated(Surface::Skin).puff({0, 0, 0}, {.303f, .316f, .284f}, skin, 24, 16);
-    for (size_t i = first; i < m.out.size(); ++i) {
-        auto& v = m.out[i];
-        V local = glm::transpose(m.axes) * (v.pos - m.origin);
-        float chin = std::clamp((-local.y - .057f) * 3.86f, 0.f, 1.f);
-        local.x *= 1 - chin * (p.face == 1 ? .24f : p.face == 2 ? .17f : .37f);
-        local.z += .094f * chin * chin;
-        v.pos = m.origin + m.axes * local;
-        v.normal = glm::normalize(v.normal + up * .285f);
-    }
-    m.surface=Surface::Hair;
-    m.puff({0, .116f, -.069f}, {.337f, .284f, .315f}, hair, 18, 10);
-    m.puff({.011f, .247f, .077f}, {.256f, .155f, .168f}, hair, 18, 8);
-    m.puff({0, .018f, -.15f}, {.317f, bob ? .359f : .266f, .233f}, hair * .84f, 14, 8);
-    const bool blink = sleeping || std::fmod(time + .6f, 3.6f) < .126f;
-    for (float s : {-1.f, 1.f}) {
-        m.puff({s * .286f, -.062f, .002f}, {.048f, .078f, .043f}, skin);
-        m.puff({s * .298f, -.068f, .034f}, {.021f, .038f, .012f}, skin * .81f);
-        if (p.female) {
-            m.stem({s * .29f, -.107f, .038f}, {s * .286f, -.174f, .046f}, .006f, gold);
-            m.puff({s * .286f, -.17f, .046f}, V(.016f), cream);
-        }
-        animeEye(m.local({s * .121f, -.036f, .26f}, yaw(.392f * s)), s, blink, p, hair,
-                 glm::mix(skin, coral, .57f));
-        lock(m, {s * .234f, .243f, .166f}, {s * .29f, .081f, .167f}, {s * .235f, -.135f, .179f}, .039f, hair);
-        lock(m, {s * .246f, .205f, .123f}, {s * .318f, .089f, .121f}, {s * .31f, -.085f, .078f}, .038f,
-             hair * .83f);
-        if (bob || p.hairStyle == 2) {
-            float bottom = bob ? -.412f : -.781f;
-            m.puff({s * .253f, -.14f, -.14f}, {.118f, bob ? .245f : .497f, .175f}, hair * .92f, 10, 8);
-            for (int i = 0; i < 4; ++i) {
-                float k = i * .029f;
-                lock(m, {s * (.236f + k), .194f, .132f - i * .055f},
-                     {s * (.24f + .05f + k), -.262f, .194f - i * .067f},
-                     {s * (.192f + i * .067f), bottom + .042f * std::sin(i * 3.7f), .114f - i * .046f}, .044f,
-                     hair * (.97f - i * .041f), .069f);
-            }
-        }
-    }
-    constexpr V front{0, 0, 1};
-    m.tri({0, -.027f, .281f}, {.006f, -.112f, .316f}, {.028f, -.126f, .258f}, skin * .85f, front);
-    m.tri({0, -.027f, .281f}, {.006f, -.112f, .316f}, {-.02f, -.127f, .258f}, skin, front);
-    m.tri({-.02f, -.127f, .258f}, {.006f, -.112f, .316f}, {.028f, -.126f, .258f}, skin * .7f, front);
-    V lips = glm::mix(ink, coral, .43f);
-    m.stem({-.053f, -.166f, .255f}, {-.011f, -.173f, .262f}, .0037f, lips, 1.35f);
-    m.stem({-.011f, -.173f, .262f}, {.049f, -.162f, .253f}, .005f, lips, .47f);
-    m.puff({-.004f, -.186f, .252f}, {.019f, .0031f, .003f}, glm::mix(skin, cream, .58f));
-
-    // Asymmetric part, successively finer wisps framing the face and brows.
-    V root{.069f, .34f, .137f};
-    lock(m, root, {-.291f, .374f, .284f}, {-.322f, -.062f, .108f}, .108f, hair * .9f);
-    lock(m, root, {-.198f, .293f, .329f}, {-.271f, .033f, .179f}, .086f, hair, .3f);
-    lock(m, root, {-.047f, .175f, .361f}, {-.218f, .058f, .24f}, .063f, hair * .89f);
-    lock(m, root, {.029f, .146f, .346f}, {-.106f, .027f, .285f}, .046f, hair);
-    lock(m, root, {.313f, .343f, .204f}, {.315f, .009f, .14f}, .083f, hair * .85f);
-    lock(m, root, {.137f, .192f, .314f}, {.258f, .045f, .194f}, .079f, hair);
-    lock(m, root, {.061f, .182f, .319f}, {.127f, .056f, .269f}, .048f, hair * .94f);
-    lock(m, {.021f, .302f, .234f}, {-.024f, .128f, .355f}, {-.019f, -.017f, .306f}, .016f, hair * .89f, .14f);
-    if (bob) {
-        auto clip = m.local({.248f, .116f, .244f}, yaw(.67f) * tilt(-.56f));
-        clip.box({}, {.097f, .017f, .014f}, gold);
-        clip.box({0, -.027f, 0}, {.063f, .011f, .014f}, cream);
-    } else if (p.hairStyle == 3) {
-        m.puff({0, .334f, -.197f}, {.18f, .138f, .176f}, hair, 14, 8);
-        m.puff({0, .264f, -.224f}, {.172f, .048f, .17f}, shirt);
-    } else if (p.hairStyle == 2) {
-        m.puff({0, -.283f, -.232f}, {.36f, .566f, .149f}, hair * .86f, 14, 8);
-    } else if (p.hairStyle == 1 && p.female) {
-        m.puff({0, .147f, -.381f}, {.136f, .145f, .103f}, shirt);
-        auto tail = m.local({0, -.159f, -.477f}, tilt(.166f * std::sin(time * 2)));
-        tail.puff({}, {.139f, .438f, .156f}, hair, 12, 8);
-        for (int i = -2; i <= 2; ++i)
-            lock(tail, {0, .293f, 0}, {i * .093f, -.11f, .037f}, {i * .053f - .09f, -.598f, .083f}, .053f,
-                 hair);
-    } else {
-        float wave = p.hairStyle == 1 ? .091f : 0.f;
-        for (float s : {-1.f, 1.f})
-            for (int j = 0; j < 4; ++j)
-                lock(m, {s * .018f, .332f, .093f - j * .063f},
-                     {s * .25f, .47f + wave - j * .07f, .097f - j * .056f},
-                     {s * (.341f + .019f * j), .23f - .092f * j, .068f - j * .075f}, .062f,
-                     hair * (1 - .049f * j), .121f);
-    }
-    reshape(m, first, {p.face == 1 ? .337f : p.face == 2 ? .343f : .321f, p.face == 2 ? .347f : .372f, .385f});
-}
-
-void heldItem(Mesh m, Tool use, float lift) {
-    if (use == Tool::Fridge) {
-        // Layered bun, tomato and lettuce rise to the mouth with both hands.
-        Mesh snack = m.local({0, 1.247f + lift * .276f, .253f});
-        snack.puff({0, -.055f, 0}, {.137f, .047f, .116f}, oak);
-        snack.ring({0, -.036f, 0}, .137f, .116f, coral, 10, .038f);
-        snack.box({0, .003f, 0}, {.24f, .019f, .202f}, rgb(0x80c849));
-        snack.puff({0, .046f, 0}, {.136f, .071f, .116f}, gold);
-    } else if (use == Tool::Sofa || use == Tool::Bookcase) {
-        // Open hardback.
-        for (float side : {-1.f, 1.f}) {
-            Mesh page = m.local({side * .105f, 1.153f, .296f}, tilt(.282f * side));
-            page.box({}, {.224f, .034f, .25f}, teal);
-            page.box({0, .024f, 0}, {.204f, .032f, .226f}, cream);
-            for (int i = 0; i < 3; ++i)
-                page.box({0, .041f, .052f - i * .038f}, {.147f, .004f, .012f}, wood);
-        }
-    } else if (use == Tool::Plant) {
-        m.origin += m.axes * V{0, .166f, 0};
-        m.ring({0, .791f, .29f}, .148f, .136f, gold, 10, .244f, .89f);
-        m.ring({0, 1.037f, .29f}, .112f, .102f, wood);
-        m.stem({0, .85f, .36f}, {0, 1.065f, .704f}, .046f, gold, .72f);
-        m.stem({0, 1.071f, .697f}, {0, 1.077f, .761f}, .059f, teal, 1.26f);
-    }
-}
-
-void resident(Mesh m, const Character& p, float time, bool walking, Tool use = Tool::Count,
-              bool talking = false) {
-    auto first = m.out.size();
-    const V skin = skinColor(p.skin), hair = hairColor(p.hair), shirt = outfitColor(p.outfit);
-    const bool smart = p.outfitStyle == 1, sport = p.outfitStyle == 2;
-    const V pants = smart ? rgb(0x373449) : sport ? rgb(0x284661) : rgb(0x40557b);
-    float stride = walking ? std::sin(time * 10) : 0, breath = .006f * std::sin(time * 2.6f);
-    float lift = .5f + .5f * std::sin(time * 3), bounce = .038f * std::abs(stride);
-    const auto seat = metric::seatFor(use);
-    constexpr float hipBase = .931f - .126f;
-    // Measured with each built-in mesh's default hairstyle in its rest pose.
-    const float referenceHeight = p.female ? 1.804f : 1.808f;
-    const float scale = metric::residentHeight(p.female) / referenceHeight;
-    if (seat.height) m.origin += up * (seat.height - hipBase * scale);
-    float width = p.build == 1 ? .86f : p.build == 2 ? 1.19f : 1.f;
-    float waist = width * (p.female ? .129f : .151f), chest = width * (p.female ? .157f : .183f);
-    float hip = width * (p.female ? .172f : .159f);
-    auto body = m.local({0, bounce, 0}, yaw(-stride * .12f));
-    if (use != Tool::Bed)
-        for (float side : {-1.f, 1.f}) {
-            float reach = side * stride;
-            V ankle{.098f * width * side, .108f + std::max(0.f, reach) * .151f, reach * .346f};
-            V knee{.089f * width * side, .509f + .079f * std::abs(reach), reach * .159f + .031f};
-            if (seat.height) {
-                const float ankleY = hipBase + .108f - seat.height / scale;
-                knee = {side * .102f, ankleY + .401f, .395f};
-                ankle = {side * .116f, ankleY, use == Tool::Desk ? .35f : .425f};
-            }
-            m.stem({side * hip * .48f, .929f + bounce, 0}, knee, .097f * width, pants, .696f);
-            m.puff(knee, V(.068f * width), pants);
-            m.stem(knee, ankle, .068f * width, pants, smart ? .966f : .704f);
-            float hem = (smart ? .069f : .053f) * width;
-            m.ring(ankle, hem, hem, sport ? cream : pants * .83f, 12, .042f);
-            m.stem(knee + V{side * .067f * width, 0, 0}, ankle + V{side * hem, .033f, 0}, .003f, pants * .74f);
-            Mesh shoe = m.local(ankle, yaw(side * .08f));
-            shoe.puff({0, -.087f, .044f}, {.067f, .021f, .146f}, smart ? ink : cream, 14, 6);
-            shoe.puff({0, -.048f, .038f}, {.065f, .056f, .14f}, smart ? wood * .63f : rgb(0xede8dd), 14, 8);
-            shoe.puff({0, -.018f, -.013f}, {.061f, .054f, .08f}, smart ? wood * .63f : shirt, 10, 6);
-            for (int j = 0; j < 3; ++j)
-                shoe.stem({-.033f, .013f - j * .005f, .043f + j * .024f},
-                          {.033f, .013f - j * .005f, .049f + j * .024f}, .0047f, smart ? ink : cream);
-        }
-    body.puff({0, .931f, 0}, {hip, .126f, .115f}, pants, 14, 8);
-    body.ring({0, .942f, 0}, hip, .116f, smart ? wood : shirt * .8f, 16, .045f);
-    body.ring({0, .984f, 0}, hip, .117f, shirt, 16, .151f, waist / hip);
-    body.ring({0, 1.135f, 0}, waist, .117f * waist / hip, shirt, 16, .269f + breath, chest / waist);
-    body.puff({0, 1.393f + breath, 0}, {chest + .012f, .103f, .123f}, shirt, 18, 8);
-    body.ring({0, 1.407f + breath, 0}, .046f, .048f, skin, 12, .195f);
-    if (smart) {
-        body.puff({0, 1.447f, .021f}, {.101f, .051f, .119f}, cream, 14, 6);
-        body.tri({-.092f, 1.468f, .13f}, {.092f, 1.468f, .13f}, {0, 1.191f, .144f}, cream, {0, 0, 1});
-        body.tri({-.035f, 1.449f, .139f}, {.035f, 1.449f, .139f}, {0, 1.225f, .15f}, ink, {0, 0, 1});
-        for (float y : {1.15f, 1.087f, 1.025f})
-            body.puff({0, y, .112f}, V(.012f), gold);
-        body.box({0, .965f, .118f}, {.068f, .045f, .012f}, gold);
-        for (float s : {-1.f, 1.f}) {
-            body.tri({s * .122f, 1.444f, .112f}, {s * .051f, 1.452f, .143f}, {s * .095f, 1.359f, .142f}, cream,
-                     {0, 0, 1});
-            body.stem({s * .119f, 1.072f, .07f}, {s * .054f, 1.055f, .104f}, .006f, shirt * .66f);
-        }
-    } else if (sport) {
-        body.puff({0, 1.443f, -.01f}, {.105f, .049f, .113f}, cream, 12, 6);
-        body.box({0, 1.196f, .13f}, {.013f, .448f, .009f}, cream);
-        body.puff({-.081f, 1.364f, .123f}, {.04f, .04f, .01f}, gold);
-    } else {
-        body.puff({0, 1.402f, -.097f}, {chest * .92f, .114f, .119f}, shirt * .79f, 14, 6);
-        body.puff({0, 1.455f, 0}, {.088f, .043f, .118f}, cream);
-        body.box({0, 1.201f, .122f}, {.011f, .436f, .012f}, shirt * .53f);
-        body.box({0, 1.396f, .139f}, {.015f, .041f, .008f}, gold);
-        for (float s : {-1.f, 1.f}) {
-            body.stem({s * .119f, 1.121f, .063f}, {s * .066f, 1.025f, .105f}, .008f, shirt * .77f);
-            body.stem({s * .044f, 1.456f, .103f}, {s * .06f, 1.285f, .144f}, .006f, cream);
-            body.stem({s * .06f, 1.285f, .144f}, {s * .06f, 1.263f, .144f}, .006f, wood);
-        }
-    }
-    for (float s : {-1.f, 1.f}) {
-        float d = -s * stride * .265f;
-        V shoulder{s * (chest + .009f), 1.392f + breath, 0},
-            elbow{s * (chest + .045f), 1.13f, d * .51f - .023f};
-        V wrist{s * (hip + .061f), .898f + .089f * std::abs(stride), d + .042f};
-        if (use == Tool::Desk || use == Tool::Sink || use == Tool::Counter) {
-            elbow = {s * .208f, 1.112f, .134f};
-            wrist = {s * .121f, 1.202f + s * std::sin(13 * time) * .022f, .258f};
-        } else if (use == Tool::Shower) {
-            elbow = {s * .264f, 1.327f, .181f};
-            wrist = {s * .12f, 1.632f + .053f * std::sin(6 * time + s), .082f};
-        } else if (use == Tool::Sofa || use == Tool::Bookcase || use == Tool::Fridge || use == Tool::Plant) {
-            float h = use == Tool::Fridge ? 1.291f + .276f * lift : use == Tool::Plant ? 1.141f : 1.216f;
-            elbow = {s * .236f, h * .61f + .401f, .132f};
-            wrist = {s * (use == Tool::Sofa || use == Tool::Bookcase ? .203f : .146f), h, .265f};
-        } else if (talking && s > 0) {
-            elbow = {.231f, 1.139f, .098f};
-            wrist = {.198f + .083f * std::sin(time * 5), 1.337f, .294f};
-        }
-        V sleeve = smart ? cream : shirt;
-        float r = (p.female ? .058f : .064f) * width;
-        body.puff(shoulder, V(r), sleeve);
-        body.stem(shoulder, elbow, r, sleeve, .86f);
-        body.puff(elbow, V(.862f * r), sleeve);
-        body.stem(elbow, wrist, r * .85f, sport ? skin : sleeve, .68f);
-        if (!sport)
-            body.stem(glm::mix(elbow, wrist, .867f), wrist, r * .688f, smart ? cream * .92f : shirt * .72f,
-                      .955f);
-        // Angle relaxed palms inward. Bend each finger around its middle
-        // joint so the hand reads at full-body scale as well as in close-up.
-        const bool relaxed = use == Tool::Count && !talking;
-        auto hand = body.local(wrist, yaw(-s * (relaxed ? .63f : .22f)) * tilt(-s * .072f));
-        hand.puff({0, -.039f, 0}, {.029f, .052f, .043f}, skin, 12, 6);
-        for (int j = 0; j < 4; ++j) {
-            constexpr float length[]{.051f, .067f, .071f, .064f};
-            float z = -.027f + j * .018f;
-            V knuckle{0, -.057f, z};
-            V bend{-s * .006f, -.057f - .60f * length[j], z * 1.026f};
-            V tip{-s * (relaxed ? .018f : .028f), -.057f - length[j], z * .97f};
-            hand.stem(knuckle, bend, .0105f, skin, .91f);
-            hand.stem(bend, tip, .0097f, skin, .71f);
-            hand.puff(tip, V(.0069f), skin, 5, 3);
-        }
-        hand.stem({-s * .008f, -.024f, .022f}, {-s * .025f, -.055f, .04f}, .016f, skin, .78f);
-        hand.stem({-s * .025f, -.055f, .04f}, {-s * .029f, -.082f, .039f}, .0126f, skin, .72f);
-    }
-    heldItem(body, use, lift);
-    face(body.local({0, 1.644f + breath, 0},
-                    yaw(.074f * std::sin(time * 1.3f)) * tilt(.025f * std::sin(time * 1.8f))),
-         p, time, skin, hair, shirt, use == Tool::Bed);
-    reshape(m, first, V(scale));
 }
 
 void plant(Mesh m, float height) {
@@ -850,27 +533,12 @@ void snores(Mesh m, V head, float angle, float time) {
     }
 }
 
-void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& g, const SceneOptions& view,
-                     bool custom) {
+// Bedding, water and other effects around a resident using an item.
+void performActivity(Mesh m, Mesh standing, const Object& item, const SceneOptions& view) {
     Mesh model = atObject(m, item);
-    const auto contact=metric::contact(item.type,g.person.female);
-    const V local{contact.x,contact.y,contact.z};
-    float time = view.seconds;
+    const float time = view.seconds;
     switch (item.type) {
-    case Tool::Chair:
-    case Tool::Toilet:
-    case Tool::Sofa:
-    case Tool::Desk:
-        if (!custom)
-            resident(model.local(local, yaw(contact.turn ? pi : 0)),
-                     g.person, time, false, item.type);
-        break;
     case Tool::Bed: {
-        // In bed space the pillow is at -X. Map the resident's local +Z to world up.
-        glm::mat3 lying{{0, 0, -1}, {-1, 0, 0}, up};
-        if (!custom) {
-            resident(model.local(local, lying), g.person, time, false, item.type);
-        }
         float breath = .013f * std::sin(time * 2.6f);
         model.surface = Surface::Cloth;
         model.softBox({.318f, .705f + breath, 0}, {1.249f, .354f, .886f}, teal, .11f);
@@ -881,7 +549,6 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         break;
     }
     case Tool::Shower:
-        if (!custom) resident(model.local(local), g.person, time, false, item.type);
         for (int i = 0; i < 14; ++i) {
             float phase = std::fmod(time * .55f + i * .351f, 1.f);
             float azimuth = 2.4f * i + phase;
@@ -892,19 +559,13 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         }
         break;
     case Tool::Plant:
-        if (!custom) resident(standing, g.person, time, false, item.type);
         for (int i = 0; i < 6; ++i) {
             float t = std::fmod(time * 1.9f + i / 6.f, 1.f);
             standing.puff({.034f * std::sin(4 * i + t), 1.246f - .686f * t * t, .766f + t * .219f},
                           {.028f, .047f, .028f}, sky, 6, 3);
         }
         break;
-    case Tool::Fridge:
-        // Turn slightly away from the appliance after getting the snack.
-        if (!custom) resident(standing.local({}, yaw(-pi * .42f)), g.person, time, false, item.type);
-        break;
     default:
-        if (!custom) resident(standing, g.person, time, false, item.type);
         break;
     }
 }
@@ -1870,18 +1531,6 @@ void drawMaterialSamples(std::vector<Vertex>& vertices) {
     }
 }
 
-void drawAnimeHead(std::vector<Vertex>& vertices, const Character& p, glm::vec3 pivot, glm::mat3 axes,
-                   float time, bool sleeping, bool talking) {
-    Mesh base{vertices, pivot, axes};
-    auto skin = skinColor(p.skin);
-    base.coated(Surface::Skin).stem({0, -.12f, 0}, {0, .05f, 0}, .053f, skin, .9f);
-    auto head = base.local({0, .066f, .023f});
-    auto first = vertices.size();
-    face(head, p, time, skin, hairColor(p.hair), outfitColor(p.outfit), sleeping);
-    if (talking) head.puff({0, -.064f, .10f}, {.012f, .006f + .004f * std::sin(time * 18), .002f}, ink);
-    reshape(head, first, V(1.08f));
-}
-
 Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::mat4& matrix) {
     Lighting light;
     light.features.x = view.shadows ? 1.f : 0.f;
@@ -1987,12 +1636,9 @@ bool Backdrop::update(const Game* game, const SceneOptions& view) {
 void drawScene(WorldMesh& mesh, const Game& game, const SceneOptions& view) {
     Mesh m{mesh.solid};
     if (view.creator) {
-        if (!view.meshOnly) {
-            m.ring({0, -.089f, 0}, .712f, .712f, teal, 48, .078f, 1.04f);
-            m.ring({0, -.019f, 0}, .749f, .749f, cream, 48, .018f);
-            m.ring({0, 0, 0}, .684f, .684f, rgb(0xd2f3da), 48);
-        }
-        if (!view.customModel) resident(m.local({}, yaw(view.creatorYaw)), game.current().person, view.seconds, false);
+        m.ring({0, -.089f, 0}, .712f, .712f, teal, 48, .078f, 1.04f);
+        m.ring({0, -.019f, 0}, .749f, .749f, cream, 48, .018f);
+        m.ring({0, 0, 0}, .684f, .684f, rgb(0xd2f3da), 48);
         return;
     }
     if (game.size() <= 0) return;
@@ -2007,7 +1653,6 @@ void drawScene(WorldMesh& mesh, const Game& game, const SceneOptions& view) {
         auto& r = game.member(i);
         if (r.working()) continue;
         bool selected = i == game.selected();
-        bool custom = view.imported(i, game.selected());
         Mesh actor = m.local({float(r.x), metric::floorY, float(r.z)}, yaw(r.yaw));
         const auto* active = view.building ? nullptr : game.activeObject(i);
         if(active && r.offer()==Offer::Dine){
@@ -2018,11 +1663,7 @@ void drawScene(WorldMesh& mesh, const Game& game, const SceneOptions& view) {
                 plate.puff({side+.034f,metric::tableTop+.067f,.013f},{.04f,.021f,.032f},rgb(0x78ae52),7,4);
             }
         }
-        if (active)
-            performActivity(m, actor, *active, r, view, custom);
-        else if (!custom)
-            resident(actor, r.person, view.seconds + i * .527f, r.moving() && game.speed > 0 && !view.building,
-                     Tool::Count, r.socializing());
+        if (active) performActivity(m, actor, *active, view);
         V marker = actor.origin;
         if (active) {
             Mesh item = atObject(m, *active);

@@ -44,6 +44,7 @@ class App {
     Portraits portraits;
     WorldMesh mesh; // Rebuilt every frame. The backdrop holds everything else.
     Backdrop backdrop;
+    std::vector<ResidentPose> residents;
     glm::mat4 matrix{1};
     Color sky{};
     Neighborhood town;

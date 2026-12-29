@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <iostream>
 #include <stdexcept>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -27,6 +26,13 @@ glm::vec3 PortraitAtlas::sample(glm::vec2 uv) const {
 }
 
 namespace {
+using glm::abs;
+using glm::clamp;
+using glm::max;
+using glm::mix;
+using glm::smoothstep;
+using glm::vec3;
+#include "../shaders/resident.glsl"
 
 // Byte reads also work with interleaved data and unaligned buffer offsets.
 template <class T> T valueAt(const unsigned char* p) {
@@ -102,28 +108,24 @@ struct Bone {
     std::vector<float> offsets;
     std::vector<V> positions;
 };
-struct PointWeight {
-    Vertex v{};
-    glm::ivec4 joints{};
-    glm::vec4 weights{};
-    V local{}; // Bind position relative to the head joint, in units of joint-to-crown height.
-    float hairMask{}, jacketMask{}, cheekMask{};
-};
 struct Rig {
     std::vector<Bone> bones;
-    std::vector<PointWeight> points;
+    std::vector<SkinVertex> points;
     std::vector<unsigned> triangles;
+    std::vector<unsigned> soles; // Vertices that can touch the floor.
     float duration = 0;
     std::vector<unsigned char> pixels;
     int width{}, height{};
+    int model{}; // 0 is Flor, 1 is Elio.
     float headSize{};
     float soleY{}, pelvisY{}, worldScale{};
     PortraitAtlas texture() const { return {pixels, width, height}; }
-    void read(const tinygltf::Model& model, int slot, Renderer& renderer) {
+    void read(const tinygltf::Model& model, int index, Renderer& renderer) {
+        this->model = index;
         const auto& skin = model.skins.at(0);
         Attribute matrices(model, skin.inverseBindMatrices, TINYGLTF_TYPE_MAT4);
         if (matrices.count != skin.joints.size() || matrices.type != TINYGLTF_COMPONENT_TYPE_FLOAT ||
-            matrices.count > 256)
+            matrices.count > size_t(ResidentPose::maxJoints))
             throw std::runtime_error("Unexpected inverse bind matrices");
         std::vector<int> indices(model.nodes.size(), -1);
         bones.resize(skin.joints.size());
@@ -207,22 +209,18 @@ struct Rig {
                 throw std::runtime_error("Invalid joint or triangle data");
             const auto start = unsigned(points.size());
             for (size_t i = 0; i < coords.count; ++i) {
-                PointWeight a;
-                a.v = {coords.vector(i),
-                       normals.vector(i),
-                       glm::vec4(1),
-                       {uv.channel(i, 0), uv.channel(i, 1)},
-                       float(slot)};
-                top = std::max(top, a.v.pos.y);
-                soleY = std::min(soleY, a.v.pos.y);
+                SkinVertex a{coords.vector(i), normals.vector(i), {uv.channel(i, 0), uv.channel(i, 1)}};
+                top = std::max(top, a.pos.y);
+                soleY = std::min(soleY, a.pos.y);
                 for (int k = 0; k < 4; ++k) {
-                    a.joints[k] = j.type == 5121 ? j.at(i)[k] : valueAt<uint16_t>(j.at(i) + k * 2);
-                    if (a.joints[k] >= int(bones.size())) throw std::runtime_error("Missing joint");
+                    const unsigned joint = j.type == 5121 ? j.at(i)[k] : valueAt<uint16_t>(j.at(i) + k * 2);
+                    if (joint >= bones.size()) throw std::runtime_error("Missing joint");
+                    a.joints[k] = glm::u8(joint);
                     a.weights[k] = w.channel(i, k);
                 }
                 float total = glm::dot(a.weights, glm::vec4(1));
                 if (!std::isfinite(total) || total < .001f ||
-                    glm::any(glm::lessThan(a.weights, glm::vec4(0))) || !std::isfinite(a.v.uv.x + a.v.uv.y))
+                    glm::any(glm::lessThan(a.weights, glm::vec4(0))) || !std::isfinite(a.uv.x + a.uv.y))
                     throw std::runtime_error("Invalid skin weights or UV");
                 a.weights /= total;
                 points.push_back(a);
@@ -245,28 +243,35 @@ struct Rig {
         // The two GLBs each have one atlas. Use the bind pose to separate the scalp
         // from similarly colored eyes and clothing, independent of the current pose.
         const PortraitAtlas atlasView{image.image, width, height};
-        const bool flor = slot == 5;
+        const bool flor = index == 0;
         // Calibrate once from the unmodified bind pose. Hair, gait and seated poses
         // must never change the scale of the body or its joint translations.
         worldScale = metric::residentHeight(flor) / (top - soleY);
-        for (auto& point : points) {
-            auto& v = point.v;
-            const V q = point.local = (v.pos - pivot) / headSize;
+        std::vector<bool> foot(bones.size());
+        for (size_t i = 0; i < bones.size(); ++i)
+            foot[i] = bones[i].name.starts_with("foot_") || (bones[i].parent >= 0 && foot[bones[i].parent]);
+        for (auto& v : points) {
+            for (int k = 0; k < 4; ++k)
+                if (v.weights[k] > 0 && foot[v.joints[k]]) {
+                    soles.push_back(unsigned(&v - points.data()));
+                    break;
+                }
+            const V q = v.head = (v.pos - pivot) / headSize;
             const V c = atlasView.sample(v.uv);
             float face = glm::smoothstep(.04f, .20f, q.y) * glm::smoothstep(.18f, .31f, q.z) *
                          (1 - glm::smoothstep(.22f, .31f, std::abs(q.x))) *
                          (1 - glm::smoothstep(.44f, .54f, q.y));
-            point.hairMask = glm::smoothstep(-.06f, .07f, q.y) * (flor ? 1 - face : 1.f);
-            point.jacketMask = glm::smoothstep(.85f, flor ? .9f : 1.055f, v.pos.y) *
-                               (1 - glm::smoothstep(.0f, .09f, q.y));
+            v.masks.r = glm::smoothstep(-.06f, .07f, q.y) * (flor ? 1 - face : 1.f);
+            v.masks.g = glm::smoothstep(.85f, flor ? .9f : 1.055f, v.pos.y) *
+                        (1 - glm::smoothstep(.0f, .09f, q.y));
             // Both atlases have stray white flecks just outside the lower lids.
             // Protect the actual eye and only correct pale pigment on the cheek.
             float x = std::abs(q.x - (flor ? 0.f : .012f));
             float lid = flor ? .375f : .412f;
             float corner = glm::smoothstep(.15f, .20f, x);
-            point.cheekMask = face * (1 - glm::smoothstep(lid - .015f, lid + .012f, q.y - .038f * corner));
+            v.masks.b = face * (1 - glm::smoothstep(lid - .015f, lid + .012f, q.y - .038f * corner));
             bool hair = flor ? c.r < .46f : c.b > c.r && c.g < .21f;
-            if (point.hairMask > .5f && hair)
+            if (v.masks.r > .5f && hair)
                 v.surface = Surface::Hair;
             else if (q.y > .05f || (v.pos.y > .85f && c.r > 1.13f * c.g && c.r < 1.75f * c.g && c.g > c.b))
                 v.surface = Surface::Skin;
@@ -278,7 +283,8 @@ struct Rig {
                 v.normal = glm::normalize(glm::mix(v.normal, broad, face * .62f));
             }
         }
-        renderer.upload(slot, width, height, image.image.data());
+        renderer.setModel(index, points, triangles);
+        renderer.upload(5 + index, width, height, image.image.data());
         // Retain a smaller mip for the 128 px CPU portraits.
         width = std::min(width, 1024);
         height = std::min(height, 1024);
@@ -301,9 +307,9 @@ struct Rig {
             return glm::mix(values[i - 1], values[i], f);
     }
 
-    std::vector<M> pose(float seconds, bool walking, bool talking, Tool use, bool reference) const {
-        std::vector<M> delta(bones.size(), M(1));
-        if (reference) return delta;
+    // Joint matrices in model space, parents first.
+    void animate(std::array<M, ResidentPose::maxJoints>& delta, float seconds, bool walking, bool talking,
+                 Tool use) const {
         float phase = std::fmod(seconds * 1.85f, duration);
         const auto support = metric::seatFor(use);
         const bool seat = support.height > 0;
@@ -374,88 +380,83 @@ struct Rig {
                 turn = glm::rotate(M(1), (use == Tool::Bed ? .13f : 0.f) + .016f * std::sin(seconds * 2.4f), x);
             delta[i] = parent * glm::translate(M(1), pivot) * turn * glm::translate(M(1), -pivot);
         }
-        return delta;
     }
 
-    // Deform the continuous mesh in bind space. Vertices at a UV seam must move
-    // together, so all shape falloffs depend on position alone.
-    V shape(const PointWeight& point, const Character& person) const {
-        V q = point.local;
-        V offset(0);
-        if (person.face) {
-            float jaw = glm::smoothstep(-.04f, .13f, q.y) * (1 - glm::smoothstep(.18f, .41f, q.y)) *
-                        glm::smoothstep(.09f, .29f, q.z);
-            offset.x = q.x * jaw * (person.face == 1 ? -.14f : .15f);
-            offset.y = jaw * (person.face == 1 ? -.025f : .018f);
-        }
-        if (person.hairStyle) {
-            float crown = glm::smoothstep(.46f, .98f, q.y);
-            float sides = glm::smoothstep(.21f, .40f, std::abs(q.x)) * glm::smoothstep(0.f, .5f, q.y);
-            if (person.hairStyle == 1) offset.x += .16f * crown;
-            if (person.hairStyle == 2) {
-                offset.x += .20f * sides * q.x;
-                offset.z += .10f * crown * q.z;
-            }
-            if (person.hairStyle == 3) {
-                offset.y += .15f * crown;
-                offset.z -= .11f * crown;
-            }
-        }
-        return point.v.pos + offset * headSize;
+    // Position before moving into the scene, as in resident.vert.
+    V body(const SkinVertex& v, const M& skin, const ResidentPose& pose) const {
+        const V shaped = v.pos + residentShape(v.head, pose.face, pose.hairStyle) * headSize;
+        return (V(skin * glm::vec4(shaped, 1)) - V(0, soleY, 0)) * worldScale *
+               V(residentWidth(v.head, pose.torso), 1, 1);
+    }
+    static M blend(const SkinVertex& v, const ResidentPose& pose) {
+        M skin(0);
+        for (int i = 0; i < 4; i++)
+            if (v.weights[i] > 0) skin += pose.joints[v.joints[i]] * v.weights[i];
+        return skin;
     }
 
-    void append(std::vector<Vertex>& out, const Resident& r, const SceneOptions& view, const Object* item,
-                float time, int member) const {
+    // Item is the object in use. The creator keeps the reference pose at the origin.
+    ResidentPose place(const Resident& r, const SceneOptions& view, const Object* item, float time,
+                       int member) const {
         const auto& person = r.person;
-        bool walking = r.moving() && !view.creator && !view.building;
-        Tool use = item ? item->type : Tool::Count;
-        auto seat = metric::seatFor(use);
-        auto palette = pose(time, walking, r.socializing(), use, view.creator);
-        float angle = view.creator ? view.creatorYaw : r.yaw;
-        V origin = view.creator ? V(0) : V(r.x, metric::floorY, r.z);
-        if (seat.height || use == Tool::Bed || use == Tool::Shower) {
+        ResidentPose pose;
+        pose.sole = soleY;
+        pose.scale = worldScale;
+        pose.headSize = headSize;
+        pose.torso = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;
+        pose.face = person.face;
+        pose.hairStyle = person.hairStyle;
+        pose.outfitStyle = person.outfitStyle;
+        pose.model = model;
+        pose.member = member;
+        if (view.creator) {
+            pose.joints.fill(M(1));
+            pose.world = glm::rotate(M(1), view.creatorYaw, V(0, 1, 0));
+            return pose;
+        }
+        const Tool use = item ? item->type : Tool::Count;
+        animate(pose.joints, time, r.moving() && !view.building, r.socializing(), use);
+        float angle = r.yaw;
+        V origin(r.x, metric::floorY, r.z);
+        if (metric::seatFor(use).height || use == Tool::Bed || use == Tool::Shower) {
             auto c = centerOf(*item);
             origin = {c.x, metric::floorY, c.z};
             angle = rotationRadians(item->rotation);
         }
         glm::mat3 axes(glm::rotate(M(1), angle, V(0, 1, 0)));
-        auto contact=metric::contact(use,person.female);
-        origin+=axes*V(contact.x,contact.y,contact.z);
-        if(contact.turn)axes=axes*glm::mat3(-1,0,0,0,1,0,0,0,-1);
-        if(use==Tool::Bed)axes=axes*glm::mat3(0,0,-1,-1,0,0,0,1,0);
+        const auto contact = metric::contact(use, person.female);
+        origin += axes * V(contact.x, contact.y, contact.z);
+        if (contact.turn) axes = axes * glm::mat3(-1, 0, 0, 0, 1, 0, 0, 0, -1);
+        if (use == Tool::Bed) {
+            axes = axes * glm::mat3(0, 0, -1, -1, 0, 0, 0, 1, 0);
+        } else {
+            // Stand on the lowest part of either shoe, whatever the legs are doing.
+            float bottom = 100;
+            for (unsigned i : soles)
+                bottom = std::min(bottom, body(points[i], blend(points[i], pose), pose).y);
+            origin.y -= bottom;
+        }
+        pose.world = M(axes);
+        pose.world[3] = glm::vec4(origin, 1);
+        return pose;
+    }
+
+    void append(std::vector<Vertex>& out, const ResidentPose& pose) const {
         std::vector<Vertex> posed;
         posed.reserve(points.size());
-        float bodyWidth = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;
-        float bottom = 100;
-        for (const auto& a : points) {
-            M skinning(0);
-            for (int i = 0; i < 4; i++)
-                if (a.weights[i] > 0) skinning += palette[a.joints[i]] * a.weights[i];
-            Vertex v = a.v;
-            float band = person.female ? 1.21f : 1.32f;
-            bool stripe = person.outfitStyle == 2 &&
-                          (std::abs(v.pos.x) > .25f || std::abs(v.pos.y - band) < .055f);
-            // Meshy slots use color for the palette index and three region masks.
-            v.color = {float(member), a.hairMask, stripe ? -a.jacketMask : a.jacketMask, a.cheekMask};
-            v.pos = V(skinning * glm::vec4(shape(a, person), 1));
-            v.pos.y -= soleY;
-            v.pos *= worldScale;
-            float width = glm::mix(bodyWidth, 1.f, glm::smoothstep(-.4f, 0.f, a.local.y));
-            v.pos.x *= width;
-            v.normal = glm::mat3(skinning) * v.normal;
-            v.normal.x /= width;
-            bottom = std::min(bottom, v.pos.y);
-            v.normal = glm::normalize(axes * v.normal);
-            v.pos = axes * v.pos;
-            posed.push_back(v);
+        const glm::mat3 axes(pose.world);
+        for (const auto& v : points) {
+            const M skin = blend(v, pose);
+            V normal = glm::mat3(skin) * v.normal;
+            normal.x /= residentWidth(v.head, pose.torso);
+            // The atlas slots use color for the resident and three region masks.
+            posed.push_back({V(pose.world * glm::vec4(body(v, skin, pose), 1)), glm::normalize(axes * normal),
+                             glm::vec4(pose.member, residentMasks(v.masks, v.pos, !model, pose.outfitStyle)),
+                             v.uv, 5.f + model, v.surface});
         }
-        if (use != Tool::Bed && !view.creator) origin.y -= bottom;
         out.reserve(out.size() + triangles.size());
-        for (unsigned index : triangles) {
-            auto v = posed[index];
-            v.pos += origin;
-            out.push_back(v);
-        }
+        for (unsigned index : triangles)
+            out.push_back(posed[index]);
     }
 };
 } // namespace
@@ -464,9 +465,7 @@ struct ResidentModels::Model : Rig {};
 
 void ResidentModels::load(Renderer& renderer, const std::filesystem::path& dir) {
     for (int i = 0; i < 2; ++i) {
-        auto path = dir / (i ? "elio-meshy.glb" : "flor-meshy.glb");
-        models[i].reset();
-        if (!std::filesystem::exists(path)) continue;
+        const auto path = dir / (i ? "elio-meshy.glb" : "flor-meshy.glb");
         try {
             tinygltf::TinyGLTF reader;
             tinygltf::Model source;
@@ -474,37 +473,35 @@ void ResidentModels::load(Renderer& renderer, const std::filesystem::path& dir) 
             if (!reader.LoadBinaryFromFile(&source, &error, &warning, path.string()))
                 throw std::runtime_error(error);
             auto model = std::make_shared<Model>();
-            model->read(source, 5 + i, renderer);
+            model->read(source, i, renderer);
             models[i] = std::move(model);
         } catch (const std::exception& e) {
-            std::cerr << "Using built-in resident for " << path << " (" << e.what() << ")\n";
+            throw std::runtime_error("Could not load the character model " + path.string() + "\n" + e.what());
         }
     }
 }
-bool ResidentModels::available(bool female) const {
-    return bool(models[female ? 0 : 1]);
-}
+
 PortraitAtlas ResidentModels::portrait(std::vector<Vertex>& mesh, const Character& person) const {
-    const auto& rig = models[person.female ? 0 : 1];
-    if (!rig) return {};
+    const auto& rig = *models[person.female ? 0 : 1];
     Resident resident;
     resident.person = person;
-    SceneOptions view;
-    view.creator = true;
-    rig->append(mesh, resident, view, nullptr, 0, 0);
-    return rig->texture();
+    rig.append(mesh, rig.place(resident, {.creator = true}, nullptr, 0, 0));
+    return rig.texture();
 }
-void ResidentModels::draw(std::vector<Vertex>& out, const Game& game, const SceneOptions& view) const {
-    if (!view.creator && game.size() <= 0) return;
+
+std::vector<ResidentPose> ResidentModels::pose(const Game& game, const SceneOptions& view) const {
+    std::vector<ResidentPose> poses;
+    if (!view.creator && game.size() <= 0) return poses;
     for (int i = 0; i < game.count(); i++) {
-        const auto& a = game.member(i);
-        if (view.creator ? i != game.selected() || !view.customModel
-                         : a.working() || !view.imported(i, game.selected()))
-            continue;
-        const auto& rig = models[a.person.female ? 0 : 1];
-        if (rig)
-            rig->append(out, a, view, view.creator || view.building ? nullptr : game.activeObject(i),
-                        view.seconds + i * .43f, i);
+        const auto& r = game.member(i);
+        if (view.creator ? i != game.selected() : r.working()) continue;
+        poses.push_back(models[r.person.female ? 0 : 1]->place(
+            r, view, view.building ? nullptr : game.activeObject(i), view.seconds + i * .43f, i));
     }
+    return poses;
+}
+
+void ResidentModels::append(std::vector<Vertex>& out, const ResidentPose& pose) const {
+    models[pose.model]->append(out, pose);
 }
 } // namespace toon

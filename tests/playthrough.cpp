@@ -65,8 +65,6 @@ void App::smoke(const fs::path& directory) {
     key(GLFW_KEY_ESCAPE);
     click(ui.w * .072f + 175, cy - 44);
     require(screen == Screen::Creator);
-    if (std::filesystem::exists(assets / "models" / "flor-meshy.glb")) require(models.available(true));
-    if (std::filesystem::exists(assets / "models" / "elio-meshy.glb")) require(models.available(false));
     capture("creator");
     previewYaw = -1.5707963f;
     capture("quinn-side");
@@ -76,15 +74,16 @@ void App::smoke(const fs::path& directory) {
     click(cx + 475, cy - 315);
     require(creatorZoom > 2);
     capture("face");
+    // The posed surface of everyone on screen, measured on the CPU.
+    auto resident = [&] {
+        std::vector<Vertex> vertices;
+        for (const auto& pose : models.pose(game, scene))
+            models.append(vertices, pose);
+        require(!vertices.empty());
+        return vertices;
+    };
     auto checkHead = [&](const char* shot) {
         Character original = game.current().person;
-        if (!models.available(original.female)) return;
-        auto resident = [&] {
-            std::vector<Vertex> vertices;
-            models.draw(vertices, game, scene);
-            require(!vertices.empty());
-            return vertices;
-        };
         auto initial = resident();
         auto crown = [](const auto& vertices) {
             float y = 0;
@@ -530,8 +529,6 @@ void App::smoke(const fs::path& directory) {
                           .cameraYaw = 0,
                           .fullWalls = true,
                           .hideGrid = true};
-        for (int i = 0; i < room.count(); ++i)
-            view.customModels[i] = models.available(room.member(i).person.female);
         buildWorld(&room, view);
         const float half = 2.85f * h / w;
         auto projection = glm::ortho(-2.85f, 2.85f, half, -half, .06f, 80.f);
@@ -555,7 +552,8 @@ void App::smoke(const fs::path& directory) {
         }
         dimension(room.house.walls[1].at.x + .5f, "Door opening", metric::doorHeight);
         auto path = directory / "scale.png";
-        renderer.draw(mesh, ui.vertices, camera, sky, sceneLighting(room, view, camera), path.string());
+        renderer.draw(mesh, residents, ui.vertices, camera, sky, sceneLighting(room, view, camera),
+                      path.string());
         require(std::filesystem::is_regular_file(path));
         frame(w, h, {}, 0);
     }
@@ -590,7 +588,7 @@ void App::smoke(const fs::path& directory) {
         projection[1][1] *= -1;
         auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
         auto path = directory / "resident-heads.png";
-        renderer.draw(mesh, {}, camera, sky, sceneLighting(game, view, camera), path.string());
+        renderer.draw(mesh, residents, {}, camera, sky, sceneLighting(game, view, camera), path.string());
         require(std::filesystem::is_regular_file(path));
     }
     pan = Point(-.2f, 1.3f);
@@ -656,7 +654,7 @@ void App::smoke(const fs::path& directory) {
         light.settings.w = 0;
         auto shoot = [&](const char* name) {
             auto path = directory / (std::string(name) + ".png");
-            renderer.draw(samples, {}, camera, sky, light, path.string());
+            renderer.draw(samples, {}, {}, camera, sky, light, path.string());
             require(fs::is_regular_file(path));
         };
         shoot("materials");
@@ -775,7 +773,7 @@ void App::smoke(const fs::path& directory) {
         }
         std::sort(elapsed.begin(), elapsed.end());
         perf << stage << " median " << (elapsed[59] + elapsed[60]) * .5 << " ms, p95 " << elapsed[113]
-             << " ms, " << (backdrop.mesh.solid.size() + mesh.solid.size()) / 3 << " triangles";
+             << " ms, " << (backdrop.mesh.solid.size() + mesh.solid.size()) / 3 << " triangles besides residents";
 #ifdef _WIN32
         PROCESS_MEMORY_COUNTERS memory{};
         if (GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)))
@@ -796,25 +794,24 @@ void App::smoke(const fs::path& directory) {
     measure("Light");
     key(GLFW_KEY_F9);
     require(shadows && grassBlades == 4);
-    std::vector<Vertex> actors;
     double startActors = glfwGetTime();
     for (int i = 0; i < 120; ++i) {
-        actors.clear();
         scene.seconds += 1.f / 60;
-        models.draw(actors, game, scene);
+        require(models.pose(game, scene).size() == 4);
     }
-    perf << "Four resident meshes, skinning and faces on CPU " << (glfwGetTime() - startActors) * 1000 / 120
-         << " ms mean\n";
+    perf << "Posing four residents on the CPU " << (glfwGetTime() - startActors) * 1000 / 120 << " ms mean\n";
     // At maximum build zoom-out on the 20 m lot, the camera is over 60 m from the house.
     key(GLFW_KEY_F3);
     zoom = .55f;
     capture("build-zoomed-out");
     key(GLFW_KEY_F1);
-    ResidentModels missing;
-    missing.load(renderer, directory / "missing-assets");
-    require(!missing.available(true) && !missing.available(false));
-    std::vector<Vertex> fallback;
-    require(missing.portrait(fallback, game.current().person).pixels.empty() && fallback.empty());
+    bool reported = false;
+    try {
+        ResidentModels{}.load(renderer, directory / "missing-assets");
+    } catch (const std::runtime_error& e) {
+        reported = std::string(e.what()).find("flor-meshy.glb") != std::string::npos;
+    }
+    require(reported);
     const auto legacy = directory / "legacy-v5.daybloom";
     std::ofstream(legacy) << "DAYBLOOM 5\n0 0 8000 1 600 1\n1 0\n0\n0\n1\n7 10 6 5\n0\n1 0\n"
                           << "\"Lia\" 1 0 2 1 1 1 2 0 0 0\n6.5 10.5 0 5 80 80 80 80 80\n-1 0 0 0 0 0\n"
@@ -849,6 +846,15 @@ void App::smoke(const fs::path& directory) {
                 yaw = 1.97f;
                 animationTime = .15f;
                 capture(female ? "flor-walk" : "elio-walk");
+                // The lowest vertex of the whole body has to touch the floor throughout the walk.
+                for (int k = 0; k < 24; ++k) {
+                    scene.seconds = k * .061f;
+                    const auto body = resident();
+                    const auto low = std::min_element(body.begin(), body.end(), [](const Vertex& a, const Vertex& b) {
+                        return a.pos.y < b.pos.y;
+                    });
+                    require(std::abs(low->pos.y - metric::floorY) < .001f);
+                }
             }
             for (int k = 0; k < 150 && game.current().moving(); ++k)
                 game.tick(.1);
@@ -860,10 +866,9 @@ void App::smoke(const fs::path& directory) {
             frame(w, h, {}, 0);
             for (auto& v : mesh.solid)
                 require(std::isfinite(v.pos.x + v.pos.y + v.pos.z));
-            if (models.available(female)) {
+            {
                 // Check the skinned mesh in the rotated object's frame.
-                actors.clear();
-                models.draw(actors, game, scene);
+                const auto actors = resident();
                 const Object& item = *game.activeObject();
                 auto seat = metric::seatFor(type);
                 float bottom = 100, hip = 100, head = 100, feet = -100;
@@ -926,7 +931,7 @@ void App::smoke(const fs::path& directory) {
         }
         require(foundWater);
         auto path = directory / name;
-        renderer.draw(mesh, {}, camera, sky, sceneLighting(site, view, camera), path.string());
+        renderer.draw(mesh, residents, {}, camera, sky, sceneLighting(site, view, camera), path.string());
         require(fs::is_regular_file(path));
     };
     waterView(0, "coast.png");

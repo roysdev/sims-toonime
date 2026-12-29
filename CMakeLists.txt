@@ -40,7 +40,7 @@ FetchContent_Declare(tinygltf_src GIT_REPOSITORY https://github.com/syoyo/tinygl
     GIT_TAG 14ba27113ebd507ebeb7cba8ecaeab8df3921b27 SOURCE_SUBDIR headers_only)
 FetchContent_MakeAvailable(glfw glm stb tinygltf_src)
 
-foreach(stage IN ITEMS toon.vert toon.frag ui.frag post.vert post.frag shadow.frag)
+foreach(stage IN ITEMS toon.vert resident.vert toon.frag ui.frag post.vert post.frag shadow.frag)
   set(input "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${stage}")
   set(output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${stage}.spv")
   add_custom_command(OUTPUT "${output}"
@@ -60,8 +60,6 @@ if(BUILD_TESTING)
   target_link_libraries(scale_tests PRIVATE art)
   add_test(NAME scale COMMAND scale_tests)
 endif()
-add_executable(export_residents EXCLUDE_FROM_ALL tools/export_residents.cpp)
-target_link_libraries(export_residents PRIVATE art)
 
 add_executable(Daybloom src/main.cpp src/app.cpp src/map.cpp src/creator.cpp src/catalog.cpp
     src/live.cpp src/ui.cpp src/renderer.cpp src/resident.cpp src/portraits.cpp src/materials.cpp

@@ -59,8 +59,4 @@ void main() {
     texCoord = uv;
     slot = max(0,int(textureSlot + 0.5));
     residentIndex = -1;
-    if (camera.overlay==0u && (slot==5 || slot==6)) {
-        residentIndex = int(color.r);
-        tint = vec4(color.gba,1.);
-    }
 }

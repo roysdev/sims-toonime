@@ -11,14 +11,16 @@ struct PortraitAtlas {
     glm::vec3 sample(glm::vec2 uv) const;
 };
 
-// UE5 mannequin residents with embedded motion. Missing residents use drawScene's local model.
+// UE5 mannequin residents with embedded motion.
 class ResidentModels {
   public:
+    // Throws when a model is missing or unusable.
     void load(Renderer& renderer, const std::filesystem::path& modelsDir);
-    bool available(bool female) const;
+    // Everyone on screen. The creator shows only the selected resident, in the reference pose.
+    std::vector<ResidentPose> pose(const Game& game, const SceneOptions& options) const;
+    // Appends the surface the GPU draws for a pose, for portraits and measurements.
+    void append(std::vector<Vertex>& out, const ResidentPose& pose) const;
     PortraitAtlas portrait(std::vector<Vertex>& mesh, const Character& person) const;
-    // Call once after drawScene, even if only an unselected resident has an imported appearance.
-    void draw(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& options) const;
 
   private:
     struct Model;

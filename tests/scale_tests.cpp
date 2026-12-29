@@ -84,20 +84,6 @@ void checkCatalog() {
     }
 }
 
-void checkFallback() {
-    Game game;
-    for (bool female : {true, false}) {
-        game.current().person.female = female;
-        WorldMesh mesh;
-        drawScene(mesh, game, {.creator = true, .meshOnly = true});
-        Bounds body;
-        for (const auto& v : mesh.solid)
-            body.include(v.pos);
-        check("Fallback sole", body.low.y, 0);
-        check("Fallback crown", body.high.y, female ? 1.69f : 1.81f, .002f);
-    }
-}
-
 void checkWorld() {
     Game game;
     if (!game.buy(0, 0)) throw std::runtime_error("Missing starter lot");
@@ -164,7 +150,6 @@ void checkBackdrop() {
 
 int main() try {
     checkCatalog();
-    checkFallback();
     checkWorld();
     checkBackdrop();
 } catch (const std::exception& e) {
