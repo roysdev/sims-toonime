@@ -42,7 +42,8 @@ class App {
     UI ui;
     ResidentModels models;
     Portraits portraits;
-    std::vector<Vertex> mesh;
+    WorldMesh mesh; // Rebuilt every frame. The backdrop holds everything else.
+    Backdrop backdrop;
     glm::mat4 matrix{1};
     Color sky{};
     Neighborhood town;
@@ -82,6 +83,7 @@ class App {
     void say(std::string value);
     void play(const char* soundName);
     void go(Screen to);
+    void buildWorld(const Game* shown, const SceneOptions& view); // Null outside a home
     void menu();
     void gallery();
     void creator(const Input&);

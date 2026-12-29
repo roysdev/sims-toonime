@@ -47,7 +47,28 @@ void drawItem(std::vector<Vertex>& vertices, Tool type);
 void drawMaterialSamples(std::vector<Vertex>& vertices);
 bool cutawayWall(const Wall& w, const House& house, const SceneOptions& view);
 
-// Appends triangles. In creator mode the resident stands at the world origin.
-void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& options);
+// Appends the lot, its furniture and the neighborhood.
+void drawBackdrop(WorldMesh& mesh, const Game& game, const SceneOptions& options);
+
+// Appends what can change every frame: cutaway walls, markers, residents and effects.
+// In creator mode the resident stands at the world origin.
+void drawScene(WorldMesh& mesh, const Game& game, const SceneOptions& options);
+
+// Building the backdrop takes several milliseconds, so keep it until one of its inputs changes.
+class Backdrop {
+  public:
+    WorldMesh mesh;
+    // Null outside a home. Returns true when the mesh changed.
+    bool update(const Game* game, const SceneOptions& options);
+
+  private:
+    struct Inputs {
+        House house;
+        int world, lot, grassBlades;
+        bool building, grid, roof, night;
+        bool operator==(const Inputs&) const = default;
+    };
+    std::optional<Inputs> built;
+};
 
 } // namespace toon

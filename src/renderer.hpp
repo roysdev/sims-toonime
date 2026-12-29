@@ -5,6 +5,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -77,6 +78,15 @@ struct Vertex {
     Surface surface = Surface::Standard;
 };
 
+// World triangles. Glass is drawn after everything solid and never hides what is behind it.
+struct WorldMesh {
+    std::vector<Vertex> solid, glass;
+    void clear() {
+        solid.clear();
+        glass.clear();
+    }
+};
+
 class Renderer {
   public:
     Renderer(GLFWwindow* window, const std::filesystem::path& shaderDirectory);
@@ -90,9 +100,12 @@ class Renderer {
     // normal XY, roughness and metalness. Levels run from largest to smallest, each with every layer.
     void uploadMaterials(int size, int layers, int levels, std::span<const unsigned char> pixels);
 
-    // Both spans contain triangles. UI positions are framebuffer pixels from top left.
+    // Stays in video memory and is drawn with every frame until it is replaced.
+    void setBackdrop(const WorldMesh& mesh);
+
+    // UI triangles use framebuffer pixels from top left.
     // World projection must use Vulkan Y orientation and the [0,1] depth range.
-    void draw(std::span<const Vertex> world, std::span<const Vertex> ui, const glm::mat4& viewProjection,
+    void draw(const WorldMesh& moving, std::span<const Vertex> ui, const glm::mat4& viewProjection,
               glm::vec4 clearColor, const Lighting& light, const std::string& screenshot = {});
 
   private:

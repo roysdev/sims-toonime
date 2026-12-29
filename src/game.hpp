@@ -90,6 +90,7 @@ struct Wall {
     Tool type;
     int finish = 0;
     float length = 1, angle = 0;
+    bool operator==(const Wall&) const = default;
 }; // Positive direction from grid corner
 struct ObjectId {
     unsigned value = 0;
@@ -112,12 +113,14 @@ struct Object {
     Tool type;
     int rotation;
     ObjectId id;
+    bool operator==(const Object&) const = default;
 }; // Nominal footprint anchor. Use rotateBy for metric angles.
 struct Region {
     Cell at;
     float width, depth;
     Tool type;
     int finish;
+    bool operator==(const Region&) const = default;
 };
 struct House {
     bool metric = false;
@@ -126,6 +129,7 @@ struct House {
         Cell at;
         Tool type;
         int finish;
+        bool operator==(const Surface&) const = default;
     };
     std::vector<Surface> surfaces;
     int floorFinish(Cell c) const;
@@ -138,6 +142,7 @@ struct House {
     const Object* objectAt(Cell c) const;
     const Object* atAnchor(Cell anchor) const;
     const Wall* wallAt(Cell c, int side) const;
+    bool operator==(const House&) const = default;
 };
 
 struct Plan {

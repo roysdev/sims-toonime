@@ -31,7 +31,6 @@ App::App(GLFWwindow* w, Renderer& r, fs::path root, fs::path save)
     ui.init(renderer, assets / "images");
     loadMaterials(renderer, assets / "materials");
     models.load(renderer, assets / "models");
-    mesh.reserve(90000);
 }
 void App::play(const char* name) {
     if (std::string_view(name) == "build") builtThisFrame = true;
@@ -1015,6 +1014,15 @@ void App::modal() {
         ui.text("Time is stopped", mid, top + 461, 18, muted, Font::Body, .5f);
     }
 }
+void App::buildWorld(const Game* shown, const SceneOptions& view) {
+    mesh.clear();
+    if (shown) {
+        drawScene(mesh, *shown, view);
+        models.draw(mesh.solid, *shown, view);
+    }
+    if (backdrop.update(shown, view)) renderer.setBackdrop(backdrop.mesh);
+}
+
 void App::frame(int width, int height, const Input& in, double dt, const std::string& shot) {
     builtThisFrame = false;
     now += float(dt);
@@ -1022,7 +1030,6 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
     scene = {};
     scene.grassBlades = grassBlades;
     scene.shadows = shadows;
-    mesh.clear();
     sky = rgb(0xceebdc);
     if (in.key(GLFW_KEY_ESCAPE)) back();
     Screen page = screen;
@@ -1048,7 +1055,8 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
         inGame(in, float(dt));
         break;
     }
-    if (scene.creator || page == Screen::Build || page == Screen::Live) {
+    const bool world = scene.creator || page == Screen::Build || page == Screen::Live;
+    if (world) {
         if (scene.creator || (page == Screen::Live && dialog == Dialog::None && game.speed))
             animationTime += float(dt);
         scene.seconds = animationTime;
@@ -1057,9 +1065,8 @@ void App::frame(int width, int height, const Input& in, double dt, const std::st
             scene.customModels[i] = models.available(p.female);
         }
         scene.customModel = scene.customModels[game.selected()];
-        drawScene(mesh, game, scene);
-        models.draw(mesh, game, scene);
     }
+    buildWorld(world ? &game : nullptr, scene);
     if (dialog != Dialog::None) modal();
     if (now < until && !notice.empty()) {
         float width = ui.width(notice, 19, Font::Bold) + 47;

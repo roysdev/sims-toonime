@@ -52,8 +52,9 @@ void exportResident(const fs::path& file, const toon::Character& person) {
     game.person = person;
     toon::SceneOptions options;
     options.creator = options.meshOnly = true;
-    std::vector<toon::Vertex> triangles;
-    toon::drawScene(triangles, game, options);
+    toon::WorldMesh mesh;
+    toon::drawScene(mesh, game, options);
+    auto& triangles = mesh.solid;
     if (triangles.empty() || triangles.size() % 3) throw std::runtime_error("Invalid triangle list");
 
     std::map<std::array<float, 9>, std::uint32_t> unique;
@@ -94,9 +95,9 @@ void exportResident(const fs::path& file, const toon::Character& person) {
     material.name = "Paint";
     material.pbrMetallicRoughness.metallicFactor = 0;
     material.pbrMetallicRoughness.roughnessFactor = .88;
-    auto& mesh = model.meshes.emplace_back();
-    mesh.name = person.name;
-    auto& primitive = mesh.primitives.emplace_back();
+    auto& body = model.meshes.emplace_back();
+    body.name = person.name;
+    auto& primitive = body.primitives.emplace_back();
     primitive.mode = TINYGLTF_MODE_TRIANGLES;
     primitive.material = 0;
     primitive.attributes["POSITION"] = stream(model, positions);

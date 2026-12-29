@@ -88,10 +88,10 @@ void checkFallback() {
     Game game;
     for (bool female : {true, false}) {
         game.current().person.female = female;
-        std::vector<Vertex> mesh;
+        WorldMesh mesh;
         drawScene(mesh, game, {.creator = true, .meshOnly = true});
         Bounds body;
-        for (const auto& v : mesh)
+        for (const auto& v : mesh.solid)
             body.include(v.pos);
         check("Fallback sole", body.low.y, 0);
         check("Fallback crown", body.high.y, female ? 1.69f : 1.81f, .002f);
@@ -103,10 +103,12 @@ void checkWorld() {
     if (!game.buy(0, 0)) throw std::runtime_error("Missing starter lot");
     game.house.objects.push_back({{5.5f, 5.5f}, Tool::Tree});
     game.house.walls.push_back({{3, 3}, true, Tool::Door});
-    std::vector<Vertex> mesh;
-    drawScene(mesh, game, {.building = true, .fullWalls = true, .grassBlades = 0});
+    WorldMesh mesh;
+    const SceneOptions view{.building = true, .fullWalls = true, .grassBlades = 0};
+    drawBackdrop(mesh, game, view);
+    drawScene(mesh, game, view);
     Bounds lawn, crown, door, lintel;
-    for (const auto& v : mesh) {
+    for (const auto& v : mesh.solid) {
         if (v.surface == Surface::Lawn) lawn.include(v.pos);
         if (std::abs(v.pos.z - 3) < .1f) {
             if (v.surface == Surface::Painted && std::abs(v.pos.x - 3.5f) < .5f && v.pos.y < 2.2f)
@@ -128,12 +130,43 @@ void checkWorld() {
     check("Tree width", crown.high.x - crown.low.x, tree.x, .09f);
     check("Tree depth", crown.high.z - crown.low.z, tree.z, .09f);
 }
+
+// The cached backdrop must follow every input, including edits undone or made on another lot.
+void checkBackdrop() {
+    auto expect = [](bool value, const char* what) {
+        if (!value) throw std::runtime_error(what);
+    };
+    Game game;
+    if (!game.buy(0, 0)) throw std::runtime_error("Missing starter lot");
+    game.minute = 12 * 60;
+    SceneOptions view{.grassBlades = 0};
+    Backdrop backdrop;
+    expect(backdrop.update(&game, view) && !backdrop.mesh.solid.empty(), "First backdrop");
+    const auto empty = backdrop.mesh.solid.size();
+    view.seconds = 5;
+    view.eye = {3, 4, 5};
+    game.current().x += 1;
+    expect(!backdrop.update(&game, view), "Backdrop rebuilt for a moving camera or resident");
+    expect(game.build({Tool::Shower, {5, 5}, {5, 5}}), "Place a shower");
+    expect(backdrop.update(&game, view) && backdrop.mesh.solid.size() > empty, "Backdrop missed a new item");
+    expect(backdrop.mesh.glass.size() == 12, "Shower panels belong with the glass");
+    for (const auto& v : backdrop.mesh.solid)
+        expect(v.surface != Surface::Glass, "Glass left among the solid triangles");
+    expect(game.undo() && backdrop.update(&game, view) && backdrop.mesh.solid.size() == empty,
+           "Backdrop missed an undo");
+    game.minute = 21 * 60;
+    expect(backdrop.update(&game, view), "Backdrop missed nightfall");
+    view.building = true;
+    expect(backdrop.update(&game, view), "Backdrop missed the build grid");
+    expect(backdrop.update(nullptr, view) && backdrop.mesh.solid.empty(), "Backdrop kept outside a home");
+}
 } // namespace
 
 int main() try {
     checkCatalog();
     checkFallback();
     checkWorld();
+    checkBackdrop();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

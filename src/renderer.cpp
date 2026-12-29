@@ -151,7 +151,12 @@ struct Renderer::Impl {
     VkDescriptorSet descriptors{};
     VkPipelineLayout layout{};
     std::array<Image, slotCount> textures{};
-    Buffer vertices, staging;
+    // Solid triangles, then glass. The moving batch also holds the interface.
+    struct Batch {
+        Buffer buffer;
+        uint32_t solid{}, glass{};
+    } backdrop, moving;
+    Buffer staging;
 
     VkSwapchainKHR swapchain{};
     VkExtent2D extent{};
@@ -161,7 +166,7 @@ struct Renderer::Impl {
     bool supportsCapture{};
     bool resize{};
     VkRenderPass pass{};
-    VkPipeline worldPipeline{}, uiPipeline{};
+    VkPipeline glassPipeline{}, worldPipeline{}, uiPipeline{};
     Image color, depth;
     std::vector<BackBuffer> images;
 
@@ -182,7 +187,8 @@ struct Renderer::Impl {
             vkDestroySampler(device, pointSampler, nullptr);
             vkDestroySampler(device, materialSampler, nullptr);
             materialMaps.reset(device);
-            vertices.reset(device);
+            backdrop.buffer.reset(device);
+            moving.buffer.reset(device);
             staging.reset(device);
             vkDestroyDevice(device, nullptr);
         }
@@ -571,6 +577,7 @@ struct Renderer::Impl {
         images.clear();
         scene.reset(device);
         shadow.reset(device);
+        vkDestroyPipeline(device, glassPipeline, nullptr);
         vkDestroyPipeline(device, worldPipeline, nullptr);
         vkDestroyPipeline(device, uiPipeline, nullptr);
         vkDestroyRenderPass(device, pass, nullptr);
@@ -578,7 +585,7 @@ struct Renderer::Impl {
         depth.reset(device);
         vkDestroySwapchainKHR(device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
-        worldPipeline = uiPipeline = VK_NULL_HANDLE;
+        glassPipeline = worldPipeline = uiPipeline = VK_NULL_HANDLE;
         pass = VK_NULL_HANDLE;
     }
 
@@ -885,6 +892,13 @@ struct Renderer::Impl {
         // Keep the foremost surface's ink mask in HDR alpha.
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         compile(scene.pipeline, scene.pass);
+        // Glass leaves the depth and ink of whatever is behind it.
+        const auto allChannels = attachment.colorWriteMask;
+        attachment.colorWriteMask &= ~VkColorComponentFlags(VK_COLOR_COMPONENT_A_BIT);
+        z.depthWriteEnable = VK_FALSE;
+        compile(glassPipeline, scene.pass);
+        attachment.colorWriteMask = allChannels;
+        z.depthWriteEnable = VK_TRUE;
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 
         Shader caster(device, shaders / "shadow.frag.spv");
@@ -950,7 +964,30 @@ struct Renderer::Impl {
         staging.reset(device);
     }
 
-    void draw(std::span<const Vertex> world, std::span<const Vertex> ui, const glm::mat4& viewProjection,
+    // The previous frame must have finished with the batch.
+    void fill(Batch& batch, const WorldMesh& mesh, std::span<const Vertex> ui = {}) {
+        batch.solid = uint32_t(mesh.solid.size());
+        batch.glass = uint32_t(mesh.glass.size());
+        const std::span<const Vertex> parts[]{mesh.solid, mesh.glass, ui};
+        size_t bytes = 0;
+        for (auto part : parts)
+            bytes += part.size_bytes();
+        if (batch.buffer.capacity < bytes)
+            ensureBuffer(batch.buffer, bytes + bytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        auto* target = batch.buffer.mapped;
+        for (auto part : parts) {
+            if (part.empty()) continue;
+            std::memcpy(target, part.data(), part.size_bytes());
+            target += part.size_bytes();
+        }
+    }
+
+    void bind(const Batch& batch) {
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &batch.buffer.handle, &offset);
+    }
+
+    void draw(const WorldMesh& mesh, std::span<const Vertex> ui, const glm::mat4& viewProjection,
               glm::vec4 clear, const Lighting& light, const std::string& screenshot) {
         int width{}, height{};
         glfwGetFramebufferSize(window, &width, &height);
@@ -975,21 +1012,14 @@ struct Renderer::Impl {
             check(result, "Acquire swapchain image");
 
         const BackBuffer& image = images[index];
-        const size_t bytes = world.size_bytes() + ui.size_bytes();
-        if (vertices.capacity < bytes)
-            ensureBuffer(vertices, bytes + bytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-        if (!world.empty()) std::memcpy(vertices.mapped, world.data(), world.size_bytes());
-        if (!ui.empty()) std::memcpy(vertices.mapped + world.size_bytes(), ui.data(), ui.size_bytes());
+        fill(moving, mesh, ui);
+        std::memcpy(frame.mapped, &light, sizeof(light));
 
         begin();
-        std::memcpy(frame.mapped, &light, sizeof(light));
-        if (bytes) {
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vertices.handle, &offset);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptors, 0,
-                                    nullptr);
-        }
-        if (!world.empty()) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptors, 0, nullptr);
+        const Batch* world[]{&backdrop, &moving};
+        const bool hasWorld = backdrop.solid || moving.solid;
+        if (hasWorld) {
             auto drawWorld = [&](Target& target, const glm::mat4& transform) {
                 VkClearValue clearValues[2]{};
                 clearValues[0].depthStencil = {1, 0};
@@ -1004,8 +1034,19 @@ struct Renderer::Impl {
                 Projection camera{transform, 0};
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, target.pipeline);
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), &camera);
-                if (&target!=&shadow || light.features.x>.5f)
-                    vkCmdDraw(cmd, static_cast<uint32_t>(world.size()), 1, 0, 0);
+                for (const Batch* batch : world) {
+                    if (!batch->solid || (&target == &shadow && light.features.x < .5f)) continue;
+                    bind(*batch);
+                    vkCmdDraw(cmd, batch->solid, 1, 0, 0);
+                }
+                if (&target == &scene) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, glassPipeline);
+                    for (const Batch* batch : world) {
+                        if (!batch->glass) continue;
+                        bind(*batch);
+                        vkCmdDraw(cmd, batch->glass, 1, batch->solid, 0);
+                    }
+                }
                 vkCmdEndRenderPass(cmd);
             };
             drawWorld(shadow, light.lightMatrix);
@@ -1022,7 +1063,7 @@ struct Renderer::Impl {
         render.clearValueCount = 2;
         render.pClearValues = values;
         vkCmdBeginRenderPass(cmd, &render, VK_SUBPASS_CONTENTS_INLINE);
-        if (!world.empty()) {
+        if (hasWorld) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, worldPipeline);
             vkCmdDraw(cmd, 3, 1, 0, 0);
         }
@@ -1033,7 +1074,8 @@ struct Renderer::Impl {
             camera.transform[3][0] = camera.transform[3][1] = -1.f;
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, uiPipeline);
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), &camera);
-            vkCmdDraw(cmd, static_cast<uint32_t>(ui.size()), 1, static_cast<uint32_t>(world.size()), 0);
+            bind(moving);
+            vkCmdDraw(cmd, static_cast<uint32_t>(ui.size()), 1, moving.solid + moving.glass, 0);
         }
         vkCmdEndRenderPass(cmd);
         if (!screenshot.empty())
@@ -1083,9 +1125,14 @@ void Renderer::uploadMaterials(int size, int layers, int levels, std::span<const
     impl->uploadMaterials(uint32_t(size), uint32_t(layers), uint32_t(levels), pixels);
 }
 
-void Renderer::draw(std::span<const Vertex> world, std::span<const Vertex> ui, const glm::mat4& viewProjection,
+void Renderer::setBackdrop(const WorldMesh& mesh) {
+    impl->wait();
+    impl->fill(impl->backdrop, mesh);
+}
+
+void Renderer::draw(const WorldMesh& moving, std::span<const Vertex> ui, const glm::mat4& viewProjection,
                     glm::vec4 clearColor, const Lighting& light, const std::string& screenshot) {
-    impl->draw(world, ui, viewProjection, clearColor, light, screenshot);
+    impl->draw(moving, ui, viewProjection, clearColor, light, screenshot);
 }
 
 } // namespace toon

@@ -185,7 +185,7 @@ void App::smoke(const fs::path& directory) {
     // boxes meeting on their centerlines leave the outer vertex missing.
     auto joinedAt = [&](glm::vec3 point) {
         glm::vec3 normal{};
-        for (const auto& v : mesh) {
+        for (const auto& v : mesh.solid) {
             if (std::abs(v.normal.y) > .001f || glm::distance(v.pos, point) > .0001f) continue;
             if (glm::length(glm::cross(normal, v.normal)) > .1f) return true;
             normal = v.normal;
@@ -421,17 +421,17 @@ void App::smoke(const fs::path& directory) {
     require(contextTarget && *contextTarget == Cell{6.5, 9.5});
     capture("go-here");
     // Neither pointing at open ground nor its action menu draws a tile marker.
-    const auto menuMesh = mesh.size();
+    const auto menuMesh = mesh.solid.size();
     key(GLFW_KEY_ESCAPE);
     frame(w, h, {}, 0);
-    require(mesh.size() == menuMesh);
+    require(mesh.solid.size() == menuMesh);
     Input ground;
     ground.mouse = *projectPixel(matrix, {6.28f, 0, 9.81f}, {w, h});
     frame(w, h, ground, 0);
-    require(scene.hover && mesh.size() == menuMesh);
+    require(scene.hover && mesh.solid.size() == menuMesh);
     ground.mouse = *projectPixel(matrix, {9.5f, 1.44f, 5.5f}, {w, h});
     frame(w, h, ground, 0);
-    require(mesh.size() > menuMesh);
+    require(mesh.solid.size() > menuMesh);
     zoom = 1.32f;
     capture("live");
     for (int hour : {12, 17, 21}) {
@@ -532,9 +532,7 @@ void App::smoke(const fs::path& directory) {
                           .hideGrid = true};
         for (int i = 0; i < room.count(); ++i)
             view.customModels[i] = models.available(room.member(i).person.female);
-        std::vector<Vertex> comparison;
-        drawScene(comparison, room, view);
-        models.draw(comparison, room, view);
+        buildWorld(&room, view);
         const float half = 2.85f * h / w;
         auto projection = glm::ortho(-2.85f, 2.85f, half, -half, .06f, 80.f);
         auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
@@ -557,8 +555,9 @@ void App::smoke(const fs::path& directory) {
         }
         dimension(room.house.walls[1].at.x + .5f, "Door opening", metric::doorHeight);
         auto path = directory / "scale.png";
-        renderer.draw(comparison, ui.vertices, camera, sky, sceneLighting(room, view, camera), path.string());
+        renderer.draw(mesh, ui.vertices, camera, sky, sceneLighting(room, view, camera), path.string());
         require(std::filesystem::is_regular_file(path));
+        frame(w, h, {}, 0);
     }
     // No orders after move-in. Both residents should leave their spawn positions.
     {
@@ -606,8 +605,10 @@ void App::smoke(const fs::path& directory) {
         std::array<int, size_t(Surface::Count)> used{};
         std::array<glm::vec2, size_t(Surface::Count)> density{};
         density.fill({1e9f, 0.f});
-        for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
-            const auto &a = mesh[i], &b = mesh[i + 1], &c = mesh[i + 2];
+        auto triangles = backdrop.mesh.solid;
+        triangles.insert(triangles.end(), mesh.solid.begin(), mesh.solid.end());
+        for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+            const auto &a = triangles[i], &b = triangles[i + 1], &c = triangles[i + 2];
             if (!lighting.materials[size_t(a.surface)].maps.x || a.texture != 0) continue;
             const float area = glm::length(glm::cross(b.pos - a.pos, c.pos - a.pos));
             if (area < 1e-5f) continue;
@@ -640,8 +641,9 @@ void App::smoke(const fs::path& directory) {
                        Surface::Paving, Surface::Asphalt, Surface::Turf, Surface::Hedge, Surface::Bark})
             require(used[size_t(s)] > 0);
 
-        std::vector<Vertex> samples;
-        drawMaterialSamples(samples);
+        buildWorld(nullptr, scene);
+        WorldMesh samples;
+        drawMaterialSamples(samples.solid);
         auto view = scene;
         view.previewHour = 10;
         view.focus = {0, .3f, .1f};
@@ -773,7 +775,7 @@ void App::smoke(const fs::path& directory) {
         }
         std::sort(elapsed.begin(), elapsed.end());
         perf << stage << " median " << (elapsed[59] + elapsed[60]) * .5 << " ms, p95 " << elapsed[113]
-             << " ms, " << mesh.size() / 3 << " triangles";
+             << " ms, " << (backdrop.mesh.solid.size() + mesh.solid.size()) / 3 << " triangles";
 #ifdef _WIN32
         PROCESS_MEMORY_COUNTERS memory{};
         if (GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)))
@@ -856,7 +858,7 @@ void App::smoke(const fs::path& directory) {
             pitch = type == Tool::Bed ? .93f : .23f;
             pan = {};
             frame(w, h, {}, 0);
-            for (auto& v : mesh)
+            for (auto& v : mesh.solid)
                 require(std::isfinite(v.pos.x + v.pos.y + v.pos.z));
             if (models.available(female)) {
                 // Check the skinned mesh in the rotated object's frame.
@@ -914,10 +916,9 @@ void App::smoke(const fs::path& directory) {
         auto projection = glm::perspective(glm::radians(46.f), float(w) / h, .06f, 180.f);
         projection[1][1] *= -1;
         auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
-        mesh.clear();
-        drawScene(mesh, site, view);
+        buildWorld(&site, view);
         bool foundWater = false;
-        for (const auto& v : mesh) {
+        for (const auto& v : backdrop.mesh.solid) {
             if (v.surface != Surface::Water) continue;
             foundWater = true;
             require(pools ? v.uv.x == -1 : v.uv.x >= 0);

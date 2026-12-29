@@ -597,7 +597,7 @@ void plant(Mesh m, float height) {
     }
 }
 
-void furniture(Mesh m, Tool type, bool occupied = false) {
+void furniture(Mesh m, Tool type) {
     const auto first = m.out.size();
     const auto size = objectSize(type);
     const auto seat = metric::seatFor(type);
@@ -656,8 +656,6 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         m.box({0, 1.452f, -.381f}, {.041f, 1.526f, .044f}, cream);
         m.box({0, 2.206f, -.192f}, {.053f, .056f, .438f}, cream);
         m.ring({0, 2.13f, 0}, .148f, .148f, ink, 10, .067f, .76f);
-        // A side panel would depth-occlude the resident while bathing.
-        if (occupied) break;
         for (float x : {-.457f, .457f}) {
             Mesh glass = m.coated(Surface::Glass);
             glass.alpha *= .34f;
@@ -1299,9 +1297,10 @@ void cottage(Mesh m, V roof, bool night) {
     attic.coated(Surface::Paving).box({1.38f, 1.658f, -.818f}, {.689f, .241f, .722f}, cream);
 }
 
-void waterfront(Mesh m, float n, bool river, float time) {
-    constexpr float waterY = -.024f, deckY = .107f;
-    const float bank = river ? -4.2f : -4.85f;
+constexpr float waterY = -.024f, coast = -4.85f;
+void waterfront(Mesh m, float n, bool river) {
+    constexpr float deckY = .107f;
+    const float bank = river ? -4.2f : coast;
     const float width = river ? 6.9f : 46.f;
     const Mesh lake = m.coated(Surface::Water), beach = m.coated(Surface::Sand);
     const V deep = river ? rgb(0x116d88) : rgb(0x095f9e);
@@ -1342,21 +1341,35 @@ void waterfront(Mesh m, float n, bool river, float time) {
             pier.ring({-x, -.15f, side * .87f}, .107f, .107f, wood, 7, .752f);
         if (river) pier.box({-bridge * .5f, .614f, side * .869f}, {bridge, .101f, .148f}, coral);
     }
-    if (!river) {
-        // Keep the hull in the water throughout the bob.
-        Mesh mooring = pier.local({-3.46f, waterY - deckY, 2.046f});
-        float bob = std::sin(time * 1.6f);
-        Mesh boat = mooring.local({0, .084f + .037f * bob, 0});
-        boat.ring({0, -.138f, 0}, .864f, .431f, coral, 10, .39f, 1.17f);
-        boat.ring({0, .248f, 0}, 1.061f, .511f, cream, 10, .08f);
-        boat.ring({}, .042f, .042f, wood, 6, 2.141f);
-        boat.tri({.054f, .66f, 0}, {.818f, .66f, 0}, {.054f, 1.982f, 0}, cream);
-        boat.tri({-.054f, .66f, 0}, {-.691f, .66f, 0}, {-.054f, 1.691f, 0}, gold);
+}
+
+// Moored beside the pier. Keep the hull in the water throughout the bob.
+void sailboat(Mesh m, float n, float time) {
+    Mesh boat = m.local({coast - 2.759f, waterY + .084f + .037f * std::sin(time * 1.6f), n * .43f + 2.046f});
+    boat.ring({0, -.138f, 0}, .864f, .431f, coral, 10, .39f, 1.17f);
+    boat.ring({0, .248f, 0}, 1.061f, .511f, cream, 10, .08f);
+    boat.ring({}, .042f, .042f, wood, 6, 2.141f);
+    boat.tri({.054f, .66f, 0}, {.818f, .66f, 0}, {.054f, 1.982f, 0}, cream);
+    boat.tri({-.054f, .66f, 0}, {-.691f, .66f, 0}, {-.054f, 1.691f, 0}, gold);
+}
+
+// Leaves and petals stay local to the treeline. Keep build cells legible.
+void fallingLeaves(Mesh m, const Game& game, float time) {
+    const Palette& p = districts[game.world];
+    const float n = float(game.size());
+    Scatter rng{500u + unsigned(game.world * 10 + game.lot)};
+    for (int i = 0; i < 75; ++i) {
+        float a = rng.unit() * n, b = -.46f - rng.unit() * 3.22f;
+        V pos = i % 2 ? V{a, -.033f, b} : V{b, -.033f, a};
+        if (i % 4 < 2) {
+            float phase = std::fmod(time * (.268f + (.04f * i / 75)) + rng.unit(), 1.f);
+            pos += V{.63f * std::sin(phase * 2 * pi), 2.24f * (1 - phase), .307f * std::cos(phase * 2 * pi)};
+        }
+        m.local(pos, yaw(1.5f * i + time * .24f) * tilt(.56f)).tile({}, .124f, .071f, i % 3 ? p.crown : p.leaf);
     }
 }
 
-void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
-                  const std::vector<FloorStrip>& floors) {
+void neighborhood(Mesh m, const Game& game, bool night, int blades, const std::vector<FloorStrip>& floors) {
     const Palette& p = districts[game.world];
     const float n = float(game.size());
     Scatter rng{100u + unsigned(game.world * 10 + game.lot)};
@@ -1398,7 +1411,7 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
     for (int j = -4; j <= 4; ++j)
         m.tile({n, -.018f, streetCenter + .57f * j}, 1.6f, .28f, white);
 
-    if (game.world != 1) waterfront(m, n, game.world == 2, time);
+    if (game.world != 1) waterfront(m, n, game.world == 2);
     for (int i = 0; i < 5; ++i) {
         float x = i * 6.829f - 1.f;
         V roof = i % 3 == 0 ? p.roof : (i % 3 == 1 ? coral : rgb(0x5984aa));
@@ -1422,21 +1435,6 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
             m.coated(Surface::Hedge)
                 .puff({x + .123f * std::sin(i * 2.f), .171f + .076f * std::cos(i * 2.f), z - .403f + .2f * i},
                    {.279f, .247f, .304f}, glm::mix(rgb(0x48815d), rgb(0x92ac69), i * .162f), 7);
-    }
-
-    // Falling leaves and petals are local to the treeline. Keep build cells legible.
-    if (game.world != 0) {
-        for (int i = 0; i < 75; ++i) {
-            float a = rng.unit() * n, b = -.46f - rng.unit() * 3.22f;
-            V pos = i % 2 ? V{a, -.033f, b} : V{b, -.033f, a};
-            if (i % 4 < 2) {
-                float phase = std::fmod(time * (.268f + (.04f * i / 75)) + rng.unit(), 1.f);
-                pos +=
-                    V{.63f * std::sin(phase * 2 * pi), 2.24f * (1 - phase), .307f * std::cos(phase * 2 * pi)};
-            }
-            m.local(pos, yaw(1.5f * i + time * .24f) * tilt(.56f))
-                .tile({}, .124f, .071f, i % 3 ? p.crown : p.leaf);
-        }
     }
 
     Mesh mailbox = m.local({.615f, 0, n + .67f});
@@ -1559,7 +1557,7 @@ void region(Mesh m, const Region& r, float layer) {
     }
 }
 
-void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std::vector<FloorStrip>& floors) {
+void lot(Mesh m, const Game& g, const SceneOptions& view, const std::vector<FloorStrip>& floors) {
     const float n = float(g.size());
     for (auto& s : floors) {
         auto at = [](Cell p) { return V(p.x, .007f, p.z); };
@@ -1599,22 +1597,15 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std:
         }
     }
     outline(m, {n * .5f, .016f, n * .5f}, n, n, cream, .065f);
-
-    // Only keep full walls when looking into a room, including after a camera orbit.
-    drawWalls(m, g.house, view, night);
     if (view.fullWalls && view.roof) roof(m, g);
     for (const auto& item : g.house.objects) {
         Mesh model = atObject(m, item);
         if (!view.building && (item.type == Tool::Bed || item.type == Tool::Sofa)) runner(model, g.house, item);
-        bool occupied = false;
-        if (item.type == Tool::Shower && !view.building)
-            for (int i = 0; i < g.count(); ++i)
-                if (g.activeObject(i) == &item) occupied = true;
         if (item.type == Tool::Tree) {
             const auto size = objectSize(item.type);
             tree(model, districts[g.world], size.y / broadleafHeight, false, size.x * .5f);
         } else
-            furniture(model, item.type, occupied);
+            furniture(model, item.type);
     }
 }
 
@@ -1787,6 +1778,19 @@ void feedback(Mesh m, V origin, const SceneOptions& view, bool selected, bool ta
             bubble.puff({i * .101f, .029f * std::sin(view.seconds * 6 + i), .069f}, V(.032f), teal);
     }
 }
+
+bool isNight(const Game& game, const SceneOptions& view) {
+    const float hour = view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
+    return hour < 6.f || hour >= 19.f;
+}
+
+// Windows and shower panels blend over the finished scene, so nothing behind them is hidden.
+void separateGlass(WorldMesh& mesh) {
+    auto panes = std::stable_partition(mesh.solid.begin(), mesh.solid.end(),
+                                       [](const Vertex& v) { return v.surface != Surface::Glass; });
+    mesh.glass.insert(mesh.glass.end(), panes, mesh.solid.end());
+    mesh.solid.erase(panes, mesh.solid.end());
+}
 } // namespace
 
 bool cutawayWall(const Wall& w, const House& house, const SceneOptions& view) {
@@ -1958,8 +1962,30 @@ Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::ma
     return light;
 }
 
-void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptions& view) {
-    Mesh m{vertices};
+void drawBackdrop(WorldMesh& mesh, const Game& game, const SceneOptions& view) {
+    Mesh m{mesh.solid};
+    const auto floors = enclosedFloors(game.house);
+    neighborhood(m, game, isNight(game, view), view.grassBlades, floors);
+    lot(m, game, view, floors);
+    separateGlass(mesh);
+}
+
+bool Backdrop::update(const Game* game, const SceneOptions& view) {
+    std::optional<Inputs> next;
+    if (game && game->size() > 0 && !view.creator)
+        next = {game->house,   game->world,
+                game->lot,     view.grassBlades,
+                view.building, view.building && !view.hideGrid,
+                view.fullWalls && view.roof, isNight(*game, view)};
+    if (next == built) return false;
+    built = std::move(next);
+    mesh.clear();
+    if (built) drawBackdrop(mesh, *game, view);
+    return true;
+}
+
+void drawScene(WorldMesh& mesh, const Game& game, const SceneOptions& view) {
+    Mesh m{mesh.solid};
     if (view.creator) {
         if (!view.meshOnly) {
             m.ring({0, -.089f, 0}, .712f, .712f, teal, 48, .078f, 1.04f);
@@ -1970,13 +1996,12 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
         return;
     }
     if (game.size() <= 0) return;
-    float hour = view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
-    bool night = hour < 6.f || hour >= 19.f;
-
-    const auto floors = enclosedFloors(game.house);
-    neighborhood(m, game, view.seconds, night, view.grassBlades, floors);
-    lot(m, game, view, night, floors);
-    highlight({vertices}, game, view);
+    // Only keep full walls when looking into a room, including after a camera orbit.
+    drawWalls(m, game.house, view, isNight(game, view));
+    separateGlass(mesh);
+    if (game.world == 0) sailboat(m, float(game.size()), view.seconds);
+    if (game.world != 0) fallingLeaves(m, game, view.seconds);
+    highlight(m, game, view);
 
     for (int i = 0; i < game.count(); ++i) {
         auto& r = game.member(i);
@@ -2006,7 +2031,7 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
                 marker = item.origin + item.axes * V{0, seat.height - .80f, seat.z};
             if (active->type == Tool::Shower) marker = item.origin + up * metric::showerTray;
         }
-        if (!view.building) feedback({vertices}, marker, view, selected, r.socializing());
+        if (!view.building) feedback(m, marker, view, selected, r.socializing());
     }
 }
 
