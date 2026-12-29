@@ -17,3 +17,7 @@ The original skinned heads and hair now remain attached in Create, portraits and
 The [Build mode studies](ArtPrompts.md#build-mode) led to an illustrated room selector, icon tools, search, favorites and placement previews. New walls snap to the corners of one-metre tiles and support 45° diagonals. Furniture uses half- or quarter-tile steps. **G** hides the lines and keeps snapping active. Existing positions and angles survive loading.
 
 Walk orders select a tile center or a clear subcell on the clicked side. A\* searches eight directions at 25 cm intervals and smooths clear stretches. Test a diagonal doorway and a matching window. Only the doorway should admit a resident.
+
+### 09:51 · Codex · Joined walls
+
+Straight, curved and diagonal runs share mitered corners. A wall ending on another wall forms a junction for detecting rooms. Compare the full and cutaway [playthrough views](Verification.md) for a continuous trim edge. Check the preview before confirming a new junction and the refund after undo.

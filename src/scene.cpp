@@ -848,42 +848,119 @@ constexpr V paints[]{rgb(0xffe3b6), rgb(0xffbbc6), rgb(0xa8e4ce), rgb(0xb2d9ff)}
 constexpr V finishes[]{rgb(0xffd59a), rgb(0xb47254), rgb(0xf5f4de), rgb(0x77c8c6)};
 constexpr V grounds[]{rgb(0x75ba69), rgb(0xf8d797), rgb(0xc5805b), rgb(0xb3b3b8)};
 
-void wall(Mesh m, Tool type, bool low, bool night, int finish = 0) {
+constexpr float cutHeight = .213f, halfWallHeight = 1.054f, wallHeight = 2.404f;
+constexpr float trimDepth = .172f, windowJamb = .076f, doorJamb = .083f;
+
+struct WallEnd {
+    struct Side {
+        V offset; // In half-thicknesses, shared by the two faces meeting here.
+        bool cap = true;
+    };
+    V center;
+    Side left, right;
+};
+
+V wallPoint(Cell p) {
+    return {p.x, 0, p.z};
+}
+
+// For equal widths the offset-line intersection lies 1/sin(angle/2)
+// half-widths along the bisector. Limit it to four, as in Stories Engine.
+V miter(const WallRay& a, const WallRay& b, const std::vector<Wall>& walls, float halfWidth) {
+    const V d = wallPoint(a.to) - wallPoint(a.from), e = wallPoint(b.to) - wallPoint(b.from);
+    const V dir = glm::normalize(d);
+    const V bisector = glm::cross(glm::normalize(e) - dir, up);
+    const float span = glm::length(bisector);
+    if (span < .00001f) return dir;
+    const V unit = bisector / span;
+    float reach = std::min(4.f, 2.f / span);
+    // Two inside corners must never trim past each other on a short arc chord.
+    const float along = glm::dot(unit, dir);
+    if (along > 0.f) {
+        float inset = .49f * std::min(glm::length(d), glm::length(e)) / halfWidth;
+        // Stop before the square, inner edge of either jamb. Limit both
+        // incident faces together so their vertices still coincide.
+        for (Tool type : {walls[a.wall].type, walls[b.wall].type}) {
+            if (type == Tool::Window) inset = std::min(inset, .99f * windowJamb / .0625f);
+            if (type == Tool::Door) inset = std::min(inset, .99f * doorJamb / .082f);
+        }
+        reach = std::min(reach, inset / along);
+    }
+    return unit * reach;
+}
+
+// Intersect the facing sides of consecutive rays, so a T or four-way
+// join gets one shared corner per sector.
+std::vector<WallEnd> wallEnds(const std::vector<WallRay>& rays, const std::vector<Wall>& walls,
+                              float halfWidth) {
+    std::vector<WallEnd> ends(rays.size());
+    for (int i = 0; i < int(rays.size()); ++i) {
+        const auto& ray = rays[i];
+        auto& end = ends[i];
+        end.center = wallPoint(ray.from);
+        const int j = ray.clockwise;
+        if (j == i) {
+            end.left.offset = glm::cross(glm::normalize(wallPoint(ray.to) - end.center), up);
+            end.right.offset = -end.left.offset;
+        } else
+            end.right = ends[j].left = {miter(ray, rays[j], walls, halfWidth), false};
+    }
+    return ends;
+}
+
+// Sweep each half separately through the node. A single quad across both
+// faces would leave a triangular hole between three or more incident walls.
+void wallBand(Mesh m, const WallEnd& a, const WallEnd& b, float y, float height, float depth, V color) {
+    const V bottom = up * (y - height * .5f), rise = up * height;
+    auto half = [&](const WallEnd& start, const WallEnd& end) {
+        const V p = start.center + bottom, q = end.center + bottom;
+        const V l = p + start.left.offset * (depth * .5f), r = q + end.right.offset * (depth * .5f);
+        m.quad(p + rise, l + rise, r + rise, q + rise, color, up);
+        m.quad(p, q, r, l, color, -up);
+        auto face = [&](V from, V to) {
+            V n = glm::cross(to - from, up);
+            if (glm::dot(n, n) > 1.e-12f) m.quad(from, to, to + rise, from + rise, color, glm::normalize(n));
+        };
+        face(l, r);
+        if (start.left.cap) face(p, l);
+        if (end.right.cap) face(r, q);
+    };
+    half(a, b);
+    half(b, a);
+}
+
+void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float height, bool night) {
+    const Tool type = w.type;
+    const int finish = w.finish;
     const V trim = rgb(0x945953);
     V plaster = paints[finish];
-    const float height = low ? .213f : type == Tool::HalfWall ? 1.054f : 2.404f;
-    if (type == Tool::Fence) {
-        for (float h : {.269f, .623f})
-            m.box({0, h, 0}, {1, .115f, .067f}, wood);
-        for (int j = 0; j < 4; ++j) {
-            float x = -.375f + .25f * j;
-            m.coated(Surface::Oak).box({x, .412f, .04f}, {.16f, .824f, .082f}, plaster);
-            m.box({x, .832f, .04f}, {.178f, .047f, .107f}, cream);
-        }
-        return;
-    }
+    const bool low = height == cutHeight;
+    Mesh m = atWall(world, w);
+    // Only the outer edge of each jamb follows the corner. The opening and
+    // its fittings stay square and keep their original width.
+    auto jambs = [&](Mesh mesh, float width, float y, float h, float depth, V color) {
+        const V d = glm::normalize(b.center - a.center), n = glm::cross(d, up);
+        wallBand(mesh, a, {a.center + d * width, {-n}, {n}}, y, h, depth, color);
+        wallBand(mesh, {b.center - d * width, {n}, {-n}}, b, y, h, depth, color);
+    };
     if (low && type == Tool::Door) {
         // A visible break in the cutaway wall and a brass threshold mark the passage.
         m.box({0, .037f, 0}, {.95f, .044f, .246f}, gold);
-        for (float x : {-.428f, .428f}) {
-            m.box({x, .198f, 0}, {.141f, .39f, .207f}, teal);
-            m.box({x, .393f, 0}, {.165f, .057f, .228f}, cream);
-        }
+        jambs(world, .1425f, .198f, .39f, .207f, teal);
+        jambs(world, .1545f, .393f, .057f, .228f, cream);
         return;
     }
     if (type != Tool::Door) {
-        m.box({0, .069f, 0}, {1.042f, .125f, .144f}, wood);
-        auto paint = m.coated(Surface::Plaster);
+        auto paint = world.coated(Surface::Plaster);
         if (type == Tool::Window && !low) {
-            paint.box({0, .405f, 0}, {1, .81f, .125f}, plaster);
-            paint.box({0, 2.14f, 0}, {1, .53f, .125f}, plaster);
-            for (float sign : {-1.f, 1.f})
-                paint.box({sign * .462f, 1.342f, 0}, {.076f, 1.066f, .125f}, plaster);
+            wallBand(paint, a, b, .405f, .81f, .125f, plaster);
+            wallBand(paint, a, b, 2.14f, .53f, .125f, plaster);
+            jambs(paint, windowJamb, 1.342f, 1.066f, .125f, plaster);
         } else
-            paint.box({0, height * .5f, 0}, {1, height, .125f}, plaster);
+            wallBand(paint, a, b, height * .5f, height, .125f, plaster);
     }
     if (low) {
-        m.box({0, height, 0}, {1, .044f, .163f}, type == Tool::Window ? sky : finish ? plaster : trim);
+        wallBand(world, a, b, height, .044f, .163f, type == Tool::Window ? sky : finish ? plaster : trim);
         return;
     }
     if (type == Tool::Window) {
@@ -899,10 +976,9 @@ void wall(Mesh m, Tool type, bool low, bool night, int finish = 0) {
         m.box({0, .805f, 0}, {.966f, .082f, .267f}, cream);
     }
     if (type == Tool::Door) {
-        m.box({0, 2.237f, 0}, {1, .34f, .14f}, plaster);
-        for (float x : {-.46f, .46f})
-            m.box({x, 1.047f, 0}, {.08f, 2.094f, .164f}, trim);
-        m.box({0, 2.091f, 0}, {1, .102f, .192f}, wood);
+        wallBand(world.coated(Surface::Plaster), a, b, 2.237f, .34f, .125f, plaster);
+        jambs(world, doorJamb, 1.047f, 2.094f, .164f, trim);
+        wallBand(world, a, b, 2.091f, .102f, .192f, wood);
         m.coated(Surface::Oak).softBox({0, 1.032f, 0}, {.835f, 2.024f, .075f}, teal, .015f);
         for (float z : {-.05f, .05f})
             for (float x : {-.16f, .16f})
@@ -911,7 +987,62 @@ void wall(Mesh m, Tool type, bool low, bool night, int finish = 0) {
         for (float z : {-.083f, .083f})
             m.coated(Surface::Metal).puff({.261f, .92f, z}, V(.06f), gold);
     }
-    m.box({0, height, 0}, {1.011f, .093f, .172f}, trim);
+    wallBand(world, a, b, height, .093f, trimDepth, trim);
+}
+
+void drawWalls(Mesh m, const House& house, const SceneOptions& view, bool night) {
+    const auto& walls = house.walls;
+    std::vector<float> heights;
+    heights.reserve(walls.size());
+    for (auto& w : walls) {
+        heights.push_back(cutawayWall(w, house, view) ? cutHeight
+                          : w.type == Tool::HalfWall  ? halfWallHeight
+                                                      : wallHeight);
+        if (w.type != Tool::Fence) continue;
+        auto frame = atWall(m, w);
+        const auto first = m.out.size();
+        for (float h : {.269f, .623f})
+            frame.box({0, h, 0}, {1, .115f, .067f}, wood);
+        for (int j = 0; j < 4; ++j) {
+            float x = -.375f + .25f * j;
+            frame.coated(Surface::Oak).box({x, .412f, .04f}, {.16f, .824f, .082f}, paints[w.finish]);
+            frame.box({x, .832f, .04f}, {.178f, .047f, .107f}, cream);
+        }
+        if (w.length != 1.f) reshape(frame, first, {w.length, 1, 1});
+    }
+    auto rays = wallGraph(walls, true);
+    auto ends = wallEnds(rays, walls, trimDepth * .5f);
+    auto door = [&](int i) { return walls[rays[i].wall].type == Tool::Door; };
+    auto height = [&](int i) { return heights[rays[i].wall]; };
+    for (int i = 0; i < int(rays.size()); ++i) {
+        int j = rays[i].clockwise;
+        if (door(i) || door(j)) ends[i].right.cap = ends[j].left.cap = true;
+    }
+    for (int i = 0; i < int(rays.size()); i += 2)
+        if (!door(i)) wallBand(m, ends[i], ends[i + 1], .069f, .125f, .144f, wood);
+
+    // Above a lower branch, continue the two taller faces across the joint.
+    // Keep the original baseboard join and close exposed ends at each step.
+    for (int i = 0; i < int(rays.size()); ++i) {
+        int j = rays[i].clockwise;
+        if (height(i) != height(j)) ends[i].right.cap = ends[j].left.cap = true;
+    }
+    for (float level : {halfWallHeight, wallHeight}) {
+        for (int i = 0; i < int(rays.size()); ++i) {
+            int j = rays[i].clockwise;
+            if (height(i) < level || height(j) >= level) continue;
+            do {
+                j = rays[j].clockwise;
+            } while (height(j) < level);
+            if (j != i)
+                ends[i].right = ends[j].left = {miter(rays[i], rays[j], walls, trimDepth * .5f),
+                                                door(i) || door(j) || height(i) != height(j)};
+        }
+    }
+    for (int i = 0; i < int(rays.size()); i += 2) {
+        int index = rays[i].wall;
+        wall(m, ends[i], ends[i + 1], walls[index], heights[index], night);
+    }
 }
 
 struct Palette {
@@ -971,7 +1102,7 @@ void tree(Mesh m, const Palette& p, float k, bool pine) {
 }
 
 // Rasterize the editable footprint once per patch, with four independently seeded blades per root.
-void meadow(Mesh m, const Game& game, V color, int blades) {
+void meadow(Mesh m, const Game& game, V color, int blades, const std::vector<FloorStrip>& floors) {
     if (blades <= 0) return;
     constexpr int density = 5;
     const int cells = game.size() * density;
@@ -986,7 +1117,7 @@ void meadow(Mesh m, const Game& game, V color, int blades) {
     auto rectangle = [&](Cell a, float w, float d) {
         mask(a, {a.x + w, a.z + d}, .05f, [](Cell) { return true; });
     };
-    for (auto& s : enclosedFloors(game.house))
+    for (auto& s : floors)
         mask({std::min(s.a.x, s.d.x), s.a.z}, {std::max(s.b.x, s.c.x), s.c.z}, .05f,
              [&](Cell p) { return s.includes(p); });
     for (auto c : game.house.floors)
@@ -1093,13 +1224,14 @@ void waterfront(Mesh m, float n, bool river, float time, Scatter rng) {
     }
 }
 
-void neighborhood(Mesh m, const Game& game, float time, bool night, int blades) {
+void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
+                  const std::vector<FloorStrip>& floors) {
     const Palette& p = districts[game.world];
     const float n = float(game.size());
     Scatter rng{100u + unsigned(game.world * 10 + game.lot)};
     m.tile({n * .5f, -.05f, n * .5f}, 104, 104, p.grass);
     m.coated(Surface::Lawn).tile({n * .5f, 0, n * .5f}, n, n, p.lawn);
-    meadow(m, game, p.lawn, blades);
+    meadow(m, game, p.lawn, blades, floors);
     for (int i = 0; i < 74; ++i) {
         float a = rng.unit() * (n + 1), b = -.384f - rng.unit() * 1.617f;
         Mesh flower = m.local(i % 2 ? V{a, 0, b} : V{b, 0, a});
@@ -1306,9 +1438,9 @@ void region(Mesh m, const Region& r, float time, float layer) {
     }
 }
 
-void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
+void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std::vector<FloorStrip>& floors) {
     const float n = float(g.size());
-    for (auto& s : enclosedFloors(g.house)) {
+    for (auto& s : floors) {
         auto at = [](Cell p) { return V(p.x, .007f, p.z); };
         m.coated(Surface::Floor).quad(at(s.a), at(s.d), at(s.c), at(s.b), finishes[0], up);
     }
@@ -1352,13 +1484,7 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
     outline(m, {n * .5f, .016f, n * .5f}, n, n, cream, .065f);
 
     // Only keep full walls when looking into a room, including after a camera orbit.
-    for (Wall w : g.house.walls) {
-        Mesh frame = atWall(m, w);
-        bool low = cutawayWall(w, g.house, view);
-        auto first = m.out.size();
-        wall(frame, w.type, low && !view.fullWalls, night, w.finish);
-        if (w.length != 1.f) reshape(frame, first, {w.length, 1, 1});
-    }
+    drawWalls(m, g.house, view, night);
     if (view.fullWalls && view.roof) roof(m, g);
     for (const auto& item : g.house.objects) {
         Mesh model = atObject(m, item);
@@ -1372,6 +1498,20 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
         else
             furniture(model, item.type, occupied);
     }
+}
+
+void wallPreview(Mesh m, const std::vector<Wall>& walls, int previewCount, float y, float height, float depth,
+                 V color) {
+    auto rays = wallGraph(walls, true);
+    auto ends = wallEnds(rays, walls, depth * .5f);
+    // Existing walls shape the ends of a chain without receiving its tint.
+    for (int i = 0; i < int(rays.size()); ++i) {
+        int j = rays[i].clockwise;
+        if ((rays[i].wall < previewCount) != (rays[j].wall < previewCount))
+            ends[i].right.cap = ends[j].left.cap = true;
+    }
+    for (size_t i = 0; i < rays.size(); i += 2)
+        if (rays[i].wall < previewCount) wallBand(m, ends[i], ends[i + 1], y, height, depth, color);
 }
 
 void highlight(Mesh m, const Game& g, const SceneOptions& view) {
@@ -1402,8 +1542,9 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
     int finish = std::clamp(plan.rotation, 0, 3);
     V color = !view.valid || tool == Tool::Sell ? rgb(0xf94a50) : rgb(0x038c80);
     if (plan.editCorner) {
+        wallPreview(m, view.editedWalls, int(view.editedWalls.size()), .18f, .075f, .16f, color);
         for (auto& w : view.editedWalls)
-            atWall(m, w).box({0, .18f, 0}, {w.length, .075f, .16f}, color);
+            if (w.type == Tool::Fence) atWall(m, w).box({0, .18f, 0}, {w.length, .075f, .16f}, color);
         m.stem({plan.start.x, .16f, plan.start.z}, {plan.end.x, .16f, plan.end.z}, .027f, color);
         return;
     }
@@ -1420,6 +1561,12 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
                     m.stem({c.x, .06f, c.z}, {plan.end.x, .06f, plan.end.z}, .011f, gold);
     }
     auto spans = plan.free ? freeEdges(plan) : edges(plan);
+    if (tool == Tool::Room || tool == Tool::Wall || tool == Tool::HalfWall || tool == Tool::Curve) {
+        const int count = int(spans.size());
+        spans.insert(spans.end(), g.house.walls.begin(), g.house.walls.end());
+        wallPreview(m, spans, count, .151f, .291f, .228f, color);
+        spans.clear();
+    }
     if (plan.free &&
         (tool == Tool::WallPaint || tool == Tool::Window || tool == Tool::Door || tool == Tool::Sell)) {
         float best = .32f;
@@ -1537,15 +1684,11 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
     if (isFurniture(type)) {
         furniture(m, type);
     } else if (type == Tool::Curve) {
-        for (const Wall& edge : freeEdges({Tool::Curve, {0, 0}, {3, 0}, 2, 0, true})) {
-            auto frame = atWall(m, edge);
-            auto first = m.out.size();
-            wall(frame, Tool::Wall, false, false);
-            reshape(frame, first, {edge.length, 1, 1});
-        }
+        drawWalls(m, {.walls = freeEdges({Tool::Curve, {0, 0}, {3, 0}, 2, 0, true})}, {.fullWalls = true},
+                  false);
     } else if (type == Tool::Room) {
-        wall(m.local({0, 0, -.5f}), Tool::Window, false, false);
-        wall(m.local({-.5f, 0, 0}, yaw(pi * .5f)), Tool::Wall, false, false);
+        drawWalls(m, {.walls = {{{-.5f, -.5f}, true, Tool::Window}, {{-.5f, -.5f}, false, Tool::Wall}}},
+                  {.fullWalls = true}, false);
         m.box({0, 0, 0}, {1, .073f, 1}, oak);
     } else if (type == Tool::Floor || type == Tool::FloorPaint || type == Tool::Ground || type == Tool::Pool) {
         V swatch = type == Tool::Ground       ? grounds[0]
@@ -1557,7 +1700,8 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
                 m.box({x, .039f, z}, {.481f, .077f, .481f}, swatch);
         if (type == Tool::Pool) outline(m, {0, .081f, 0}, 1, 1, cream, .121f);
     } else if (type != Tool::Sell && type != Tool::Count) {
-        wall(m, type, false, false, type == Tool::WallPaint ? 1 : 0);
+        drawWalls(m, {.walls = {{{-.5f, 0}, true, type, type == Tool::WallPaint ? 1 : 0}}}, {.fullWalls = true},
+                  false);
     }
 }
 
@@ -1644,8 +1788,9 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
     float hour = view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;
     bool night = hour < 6.f || hour >= 19.f;
 
-    neighborhood(m, game, view.seconds, night, view.grassBlades);
-    lot(m, game, view, night);
+    const auto floors = enclosedFloors(game.house);
+    neighborhood(m, game, view.seconds, night, view.grassBlades, floors);
+    lot(m, game, view, night, floors);
     highlight({vertices}, game, view);
 
     for (int i = 0; i < game.count(); ++i) {

@@ -585,6 +585,41 @@ void gridConstruction() {
     CHECK(g.save(save.path) && g.load(save.path) && g.house.poolAt({11, 4}));
 }
 
+void wallJunctions() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    auto build = [&](Cell a, Cell b) { return g.build(gridPlan({Tool::Wall, a, b}, g.size())); };
+    CHECK(build({1, 2}, {9, 2}));
+    CHECK(build({3, 5}, {3, 2}));
+    CHECK(build({6, 2}, {6, 5}));
+    CHECK(enclosedFloors(g.house).empty());
+    CHECK(build({6, 5}, {3, 5}));
+    CHECK(g.house.walls.size() == 4); // Two T junctions on one editable run.
+    auto floors = enclosedFloors(g.house);
+    CHECK(floors.size() == 1 && floors.front().includes({4, 3}) && !floors.front().includes({2, 3}));
+    CHECK(g.undo() && enclosedFloors(g.house).empty());
+    CHECK(g.redo() && enclosedFloors(g.house).size() == 1);
+    CHECK(build({3, 2}, {3, 1}));
+    auto rays = wallGraph(g.house.walls, true);
+    CHECK(rays.size() == 14);
+    int turns = 0;
+    for (auto& ray : rays)
+        if (ray.from == Cell{3, 2}) {
+            CHECK(rays[ray.clockwise].from == ray.from && rays[ray.clockwise].to != ray.to);
+            ++turns;
+        }
+    CHECK(turns == 4);
+    auto shared = g.house.walls;
+    shared.push_back({{3, 2}, true, Tool::Wall, 0, 3});
+    CHECK(wallGraph(shared, true).size() == rays.size());
+    g.house.walls[3].type = Tool::HalfWall;
+    CHECK(enclosedFloors(g.house).empty() && wallGraph(g.house.walls, true).size() == rays.size());
+    g.house.walls[3].type = Tool::Fence;
+    CHECK(wallGraph(g.house.walls, true).size() == rays.size() - 2);
+    // A crossing with no endpoint does not introduce a handle or a room.
+    CHECK(wallGraph({{{2, 4}, true, Tool::Wall, 0, 4}, {{4, 2}, false, Tool::Wall, 0, 4}}, true).size() == 4);
+}
+
 void gridDiagonals() {
     Game g;
     CHECK(g.buy(0, 0));
@@ -906,6 +941,7 @@ int main() {
         furnishedHomes();
         landscaping();
         gridConstruction();
+        wallJunctions();
         gridDiagonals();
         metricConstruction();
         metricResidents();

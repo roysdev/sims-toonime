@@ -173,6 +173,20 @@ void App::smoke(const fs::path& directory) {
     require(game.house.regions.front().at == Cell{3, 3} && game.house.regions.front().width == 4);
     key(GLFW_KEY_G);
     capture("room");
+    // Both side faces must actually share each miter vertex. Two square
+    // boxes meeting on their centerlines leave the outer vertex missing.
+    auto joinedAt = [&](glm::vec3 point) {
+        glm::vec3 normal{};
+        for (const auto& v : mesh) {
+            if (std::abs(v.normal.y) > .001f || glm::distance(v.pos, point) > .0001f) continue;
+            if (glm::length(glm::cross(normal, v.normal)) > .1f) return true;
+            normal = v.normal;
+        }
+        return false;
+    };
+    require(joinedAt({3 - .0625f, 2.404f, 3 - .0625f})); // Outer plaster
+    require(joinedAt({3 + .0625f, 2.404f, 3 + .0625f})); // Inner plaster
+    require(joinedAt({7 + .0815f, .235f, 7 + .0815f}));  // Cutaway trim
     toggleMove();
     worldClick({7.05f, 0, 6.9f}, true, false);
     require(drag && drag->editCorner);
@@ -187,6 +201,8 @@ void App::smoke(const fs::path& directory) {
     chooseTool(Tool::Wall);
     worldClick({7.45f, 0, 3.3f});
     require(chainStart.has_value());
+    worldClick({9.55f, 0, 5.1f}, false, false);
+    require(joinedAt({7 + .114f, .2965f, 3 + (1.f + std::sqrt(2.f)) * .114f}));
     worldClick({9.55f, 0, 5.1f});
     require(game.house.walls.size() == 7);
     require(std::abs(game.house.walls.back().angle - .785398f) < .001f);
@@ -195,6 +211,28 @@ void App::smoke(const fs::path& directory) {
     endChain.secondary = true;
     frame(w, h, endChain, 0);
     require(!chainStart);
+    // Inspect the three-way joint and the outside corner from above the trim.
+    wallMode = 2;
+    zoom = 3.25f;
+    pitch = 1.19f;
+    pan = {1.f, -3.65f};
+    capture("wall-joints");
+    require(joinedAt({7 + .086f, 2.4505f, 7 + .086f}));
+    require(joinedAt({7 + .086f, 2.4505f, 3 + (1.f + std::sqrt(2.f)) * .086f}));
+    require(joinedAt({7 + (std::sqrt(2.f) - 1.f) * .086f, 2.4505f, 3 - .086f}));
+    // The first metre from the junction can also be an opening. Its outer
+    // corner must remain shared while the opposite jamb stays square.
+    for (auto opening : {Tool::Window, Tool::Door}) {
+        require(game.build(gridPlan({opening, {7, 3.5}}, game.size())));
+        frame(w, h, {}, 0);
+        require(joinedAt({7 + (std::sqrt(2.f) - 1.f) * .086f, 2.4505f, 3 - .086f}));
+        require(joinedAt({7 - .086f, 2.4505f, 3 + .086f}));
+        require(game.undo());
+    }
+    wallMode = 0;
+    capture("wall-joints-cutaway");
+    require(joinedAt({7 - (std::sqrt(2.f) - 1.f) * .086f, 2.4505f, 3 + .086f}));
+    resetView();
     key(GLFW_KEY_F2);
     require(section == 1 && screen == Screen::Build);
     key(GLFW_KEY_F5);

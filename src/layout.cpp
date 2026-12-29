@@ -433,55 +433,108 @@ bool FloorStrip::includes(Cell p) const {
     return p.x >= a.x + (d.x - a.x) * t && p.x <= b.x + (c.x - b.x) * t;
 }
 
+// Weld endpoint roundoff once for the mesh and the floor walk. Only explicit
+// endpoints can split a run, so crossings without a joint stay independent.
+std::vector<WallRay> wallGraph(const std::vector<Wall>& walls, bool includeHalfWalls) {
+    std::vector<Cell> points;
+    std::vector<std::pair<Cell, int>> ends;
+    ends.reserve(walls.size() * 2);
+    for (int i = 0; i < int(walls.size()); ++i) {
+        const auto& w = walls[i];
+        if (w.type == Tool::Fence || (!includeHalfWalls && w.type == Tool::HalfWall)) continue;
+        ends.emplace_back(w.at, i * 2);
+        ends.emplace_back(wallEnd(w), i * 2 + 1);
+    }
+    std::sort(ends.begin(), ends.end(), [](auto a, auto b) {
+        return a.first.x == b.first.x ? a.first.z < b.first.z : a.first.x < b.first.x;
+    });
+    std::vector<int> nodes(walls.size() * 2, -1);
+    for (auto [p, index] : ends) {
+        int id = int(points.size());
+        for (int j = id - 1; j >= 0 && p.x - points[j].x < epsilon; --j) {
+            Cell d = p - points[j];
+            if (dot(d, d) < epsilon * epsilon) {
+                id = j;
+                break;
+            }
+        }
+        if (id == int(points.size())) points.push_back(p);
+        nodes[index] = id;
+    }
+
+    std::vector<WallRay> edges;
+    edges.reserve(ends.size());
+    std::vector<std::vector<int>> branches(points.size());
+    std::vector<std::pair<float, int>> cuts;
+    for (int i = 0; i < int(walls.size()); ++i) {
+        int a = nodes[i * 2], b = nodes[i * 2 + 1];
+        if (a == b) continue;
+        cuts.clear();
+        // Retain one editable, billable wall across a T. An opening stays rigid.
+        if (walls[i].type == Tool::Wall || walls[i].type == Tool::HalfWall) {
+            Cell delta = points[b] - points[a];
+            float span = length(delta);
+            Cell dir = delta * (1.f / span);
+            float lo = std::min(points[a].x, points[b].x) - epsilon;
+            float hi = std::max(points[a].x, points[b].x) + epsilon;
+            auto it =
+                std::lower_bound(points.begin(), points.end(), lo, [](Cell p, float x) { return p.x < x; });
+            for (; it != points.end() && it->x <= hi; ++it) {
+                Cell rel = *it - points[a];
+                float t = dot(dir, rel);
+                if (t > epsilon && t < span - epsilon && std::abs(cross(dir, rel)) < epsilon)
+                    cuts.emplace_back(t, int(it - points.begin()));
+            }
+            std::sort(cuts.begin(), cuts.end());
+        }
+        cuts.emplace_back(walls[i].length, b);
+        for (const auto& cut : cuts) {
+            int next = cut.second;
+            // A room preview can reuse part of an existing wall. Give the
+            // shared span just one pair of rays, owned by the first wall.
+            auto same = [&](int edge) { return edges[edge].to == points[next]; };
+            if (std::none_of(branches[a].begin(), branches[a].end(), same)) {
+                branches[a].push_back(int(edges.size()));
+                edges.push_back({points[a], points[next], i});
+                branches[next].push_back(int(edges.size()));
+                edges.push_back({points[next], points[a], i});
+            }
+            a = next;
+        }
+    }
+    auto heading = [&](int i) {
+        Cell d = edges[i].to - edges[i].from;
+        return std::atan2(d.z, d.x);
+    };
+    for (auto& row : branches) {
+        std::sort(row.begin(), row.end(), [&](int a, int b) { return heading(a) < heading(b); });
+        for (size_t i = 0; i < row.size(); ++i)
+            edges[row[i]].clockwise = row[i ? i - 1 : row.size() - 1];
+    }
+    return edges;
+}
+
 // Traverse each directed edge once. Keeping the next clockwise turn at a
 // junction separates rooms sharing a wall and leaves the exterior winding negative.
 std::vector<FloorStrip> enclosedFloors(const House& house) {
     std::vector<FloorStrip> strips;
     if (!house.metric) return strips;
-    struct Edge {
-        int from, to;
-        float heading;
-        bool visited = false;
-    };
-    std::vector<Edge> edges;
-    std::vector<Cell> points;
-    std::vector<std::vector<int>> branches;
-    auto node = [&](Cell p) {
-        for (size_t i = 0; i < points.size(); ++i)
-            if (length(points[i] - p) < epsilon) return int(i);
-        points.push_back(p);
-        branches.emplace_back();
-        return int(points.size() - 1);
-    };
-    for (auto& w : house.walls) {
-        if (w.type != Tool::Wall && w.type != Tool::Window && w.type != Tool::Door) continue;
-        int a = node(w.at), b = node(wallEnd(w));
-        if (a == b) continue;
-        Cell d = points[b] - points[a];
-        branches[a].push_back(int(edges.size()));
-        edges.push_back({a, b, std::atan2(d.z, d.x)});
-        branches[b].push_back(int(edges.size()));
-        edges.push_back({b, a, std::atan2(-d.z, -d.x)});
-    }
-    for (auto& outgoing : branches)
-        std::sort(outgoing.begin(), outgoing.end(),
-                  [&](int a, int b) { return edges[a].heading < edges[b].heading; });
+    auto edges = wallGraph(house.walls, false);
+    std::vector<bool> visited(edges.size());
     for (int start = 0; start < int(edges.size()); ++start) {
-        if (edges[start].visited) continue;
+        if (visited[start]) continue;
         std::vector<Cell> loop;
         std::vector<float> heights;
         float area = 0;
         int h = start;
         do {
             auto& edge = edges[h];
-            edge.visited = true;
-            Cell a = points[edge.from], b = points[edge.to];
+            visited[h] = true;
+            Cell a = edge.from, b = edge.to;
             area += cross(a, b);
             loop.push_back(a);
             heights.push_back(a.z);
-            auto& row = branches[edge.to];
-            auto it = std::find(row.begin(), row.end(), h ^ 1);
-            h = *(it == row.begin() ? row.end() - 1 : it - 1);
+            h = edges[h ^ 1].clockwise;
         } while (h != start);
         if (area <= epsilon) continue;
         std::sort(heights.begin(), heights.end());

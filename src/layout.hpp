@@ -29,6 +29,13 @@ bool contains(const Region& region, Cell point);
 bool obstructs(const Wall& wall, Cell a, Cell b);
 double arcLength(const Plan& plan);
 std::vector<Wall> freeEdges(const Plan& plan);
+// Each span has two outgoing directions, paired at i and i ^ 1. Clockwise
+// points to the next direction at the same corner, or itself at a free end.
+struct WallRay {
+    Cell from, to;
+    int wall, clockwise;
+};
+std::vector<WallRay> wallGraph(const std::vector<Wall>& walls, bool includeHalfWalls);
 struct FloorStrip {
     Cell a, b, c, d;
     bool includes(Cell point) const;
