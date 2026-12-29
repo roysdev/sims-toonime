@@ -43,3 +43,9 @@ One world unit is one metre. The [measurement definitions](../src/measurements.h
 ### 12:05 · Codex · Water at the coast, river and pool
 
 [Water shading](Materials.md#water) uses bank distance to blend turquoise shallows with deeper blue. Low angles reflect more sky. Keep the motion broad and avoid bright ripple outlines. Inspect both riverbanks, the bay at dusk and the seam between adjacent pool tiles in the playthrough captures.
+
+## December 28, 2026
+
+### 22:07 · Codex · Life simulation architecture proposal
+
+The [architecture plan](LifeSimArchitecture.md) proposes stable resident identities, a shared clock, reservable interactions and persistent neighborhoods. It keeps the C++20 household library and defers a general-purpose ECS. This is a roadmap. The current game still advances residents individually. The plan records an existing conversation timing discrepancy and a repeatable test for the proposed clock.

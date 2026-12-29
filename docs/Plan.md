@@ -1,5 +1,7 @@
 # Daybloom phase plan
 
+The [life simulation architecture proposal](LifeSimArchitecture.md) covers resident identity, shared time, object interactions, editable homes and persistent neighborhoods.
+
 **Playable build** — [Phases 7–14 · A cozy, vibrant life sim](VisualOverhaul.md). The [character workflow](Characters.md) covers the UE5 rig and anime appearance. Phases 1–6 below describe the existing game.
 
 ## Playable build

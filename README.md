@@ -94,6 +94,6 @@ $run.ExitCode
 
 For gameplay-only tests configure with `-DDAYBLOOM_GAME=OFF`. This path needs only CMake and a C++20 compiler.
 
-The [phase plan](docs/Plan.md) lists shipped work and remaining scope. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [materials guide](docs/Materials.md) explains the PBR textures and how to replace them. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
+The [phase plan](docs/Plan.md) lists shipped work and remaining scope. The [life simulation architecture proposal](docs/LifeSimArchitecture.md) describes future work on shared time, resident identity and interactions. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [materials guide](docs/Materials.md) explains the PBR textures and how to replace them. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
 
 Version 8 saves remember each resident's AI mode, current action and future random choices. Versions 1 through 7 load in this build. Keep a copy before saving if you plan to open the home in an older build.
