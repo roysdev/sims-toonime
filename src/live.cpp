@@ -83,15 +83,17 @@ void App::liveBar(const Input& in) {
     float x = ui.w / 2 - 563, y = ui.h - 143;
     if (showDecisions) {
         auto& r = game.current();
-        float dx = ui.w - 436, dy = 110;
+        float dx = ui.w - 558, dy = 110;
         ui.panel({dx, dy, 410, 226}, 16);
         auto row = [&](int line, std::string text) {
             ui.text(text, dx + 16, dy + 22 + line * 26, 16, ink, Font::Body, 0, 380);
         };
         row(0, r.person.name + "   /   Decisions   F4");
-        row(1, "Choice   " + r.decision);
-        row(2, "Alternative   " + r.alternative);
-        row(3, "Unavailable   " + r.rejected);
+        row(1, r.autonomy() == Autonomy::Off ? "Player control"
+               : r.decision.empty()          ? "Waiting for a decision"
+                                             : "Choice   " + r.decision);
+        row(2, r.alternative.empty() ? "No other ranked action" : "Alternative   " + r.alternative);
+        row(3, r.rejected.empty() ? "No blocked actions" : "Unavailable   " + r.rejected);
         row(4, "Hunger " + to_string(int(r.hunger)) + "   Energy " + to_string(int(r.energy)) + "   Social " +
                    to_string(int(r.social)));
         row(5, "Cooking " + to_string(r.cookingXP) + "   Memories " + to_string(r.memories.size()) +
@@ -102,6 +104,7 @@ void App::liveBar(const Input& in) {
             r.cookingGoal = !r.cookingGoal;
             dirty = true;
         }
+        if (ui.hover({dx, dy, 410, 226})) ui.clicked = true;
     }
     ui.panel({x, y, 1126, 126}, 23);
     portrait(game.current().person, x + 49, y + 49, 31);
@@ -193,8 +196,8 @@ void App::liveBar(const Input& in) {
         dirty = true;
     }
     if (game.count() > 1) {
-        ui.panel({x, y - 81, game.count() * 87.f + 12, 71}, 19);
-        for (int i = 0; i < game.count(); ++i) {
+        ui.panel({x, y - 81, game.controllable() * 87.f + 12, 71}, 19);
+        for (int i = 0; i < game.controllable(); ++i) {
             Rect chip{x + 6 + 87 * i, y - 76, 85, 61};
             auto& resident = game.member(i);
             if (game.selected() == i || ui.hover(chip)) ui.fill(chip, game.selected() == i ? gold : mint, 13);
@@ -203,7 +206,7 @@ void App::liveBar(const Input& in) {
             if (ui.hit(chip)) selectResident(i);
             if (in.secondary && ui.hover(chip)) trackResident(i);
         }
-        if (ui.button({x + game.count() * 87 + 21, y - 69, 134, 47}, "Socialize", Style::Glass)) {
+        if (ui.button({x + game.controllable() * 87 + 21, y - 69, 134, 47}, "Socialize", Style::Glass)) {
             socialTarget = socialTarget ? ResidentId{} : game.member((game.selected() + 1) % game.count()).id;
         }
     }

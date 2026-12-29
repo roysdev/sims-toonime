@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
 #include "resident.glsl"
-layout(binding=0) uniform sampler2D images[12];
+layout(binding=0) uniform sampler2D images[13];
 layout(binding=2) uniform sampler2D shadowMap;
 layout(binding=5) uniform sampler2DArray surfaceMaps;
 layout(location=0) in vec3 worldNormal;
@@ -27,6 +27,7 @@ vec4 sampleMap(int index) {
         case 8: return texture(images[8],texCoord);
         case 9: return texture(images[9],texCoord);
         case 10: return texture(images[10],texCoord);
+        case 12: return texture(images[12],texCoord);
         case 11: return texture(images[11],texCoord);
         default: return vec4(1);
     }

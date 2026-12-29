@@ -17,6 +17,6 @@ class Portraits {
   private:
     // Name, personality and in-game state do not affect the thumbnail.
     using Look = std::array<int, 8>;
-    std::array<std::optional<Look>, 4> cached;
+    std::array<std::optional<Look>, 5> cached;
 };
 } // namespace toon

@@ -63,10 +63,10 @@ struct Lighting {
     glm::vec4 settings{.32f, 1.f, 0, 0}; // ink, exposure, time, lamp count
     std::array<glm::vec4, 12> lamps{};
     std::array<Material, size_t(Surface::Count)> materials{};
-    std::array<glm::vec4,4> actors{};
+    std::array<glm::vec4,5> actors{};
     glm::vec4 focus{};
     glm::vec4 features{1,0,0,0}; // X enables directional shadows.
-    std::array<ResidentColors, 4> residents{};
+    std::array<ResidentColors, 5> residents{};
 };
 
 struct Vertex {
@@ -83,7 +83,7 @@ class Renderer {
     ~Renderer();
 
     // Slot zero is white. Slots 1 to 11 accept RGBA8 with straight alpha.
-    static constexpr int textureSlots = 12;
+    static constexpr int textureSlots = 13;
     void upload(int slot, int width, int height, const unsigned char* rgba);
 
     // Two square RGBA8 layers per texture set. The first holds sRGB albedo and occlusion, the second

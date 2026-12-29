@@ -29,9 +29,18 @@ Select a resident and click the **AI** button under **Controls** to cycle throug
 | Basic | They use nearby furniture to meet needs and stay put between activities. |
 | Off | They wait for your orders. |
 
-Your first order replaces an AI action. Further orders queue behind yours. The **×** on an AI action stops it and gives you time to give an order. Starting a paid shift is always your choice.
+Your first order replaces an AI action. Further orders queue behind yours. The **×** on an AI action stops it and gives you time to give an order. Shifts start manually by default. Once employed, open **Careers** and turn on **Daily at 9 AM** to start shifts automatically, including at an inactive home. Changing careers turns this routine off. A resident who is away visiting skips the scheduled start.
 
 If you load an older household, Auto care on becomes Basic and Auto care off stays Off. Cycle the AI button to **Intelligent** for each resident you want to explore and socialize.
+
+## Household life and neighbors
+
+- Click a bed for a 30-minute **Nap** or a full sleep. If someone has reserved an object, another resident must wait or choose a different activity. Moving or selling furniture affects the relevant actions. A repaint leaves the household queue intact.
+- For a shared dinner, place a counter and two chairs near a dining table. Click the counter and choose **Cook for two**. Preparation costs $20 when the cook reaches the counter. Finishing unlocks garden stew. Use **Eat dinner** on a different chair for each diner. Two people eating the same batch at one table automatically chat. Staying together for eight game minutes awards friendship and a two-hour mood boost.
+- **F4** shows the selected resident's last autonomous decision, alternative, cooking experience and memories. Toggle the cooking goal here to let an autonomous resident prepare dinner when ingredients are affordable.
+- **Town** or **F6** opens the neighborhood panel. **Add neighbor** puts a furnished second home on another lot in the same world and enables a $100 bill per home every seven days, starting at 8 AM on day 7 or the next weekly due date. Outstanding bills are collected as money becomes available.
+- **Switch household** changes control. **Visit neighbor** takes the selected resident to the other lot in 15 game minutes. You control the hosts and can socialize with the guest. Choose **Return home** to bring the visitor back. The current version supports one visitor and up to four household members per lot.
+- Continue reads existing single-household saves. New saves use household version 13 or a neighborhood file containing two households. A successful replacement retains the previous readable file as `home.daybloom.bak`. Continue tries this backup if the current file is damaged. Older builds cannot open the new formats.
 
 ## Controls
 
@@ -48,6 +57,7 @@ If you load an older household, Auto care on becomes Basic and Auto care off sta
 | Live interaction menu | Left-click an item or the ground |
 | Act immediately, queue an action | Right-click, Shift+click. Use × on the action list to cancel |
 | Select another resident, careers | Tab, J |
+| Decision details and cooking goal, neighborhood | F4, F6 |
 | Pause or resume, speed | Space, 0–3 |
 | Hand tool | H or M. Click an item then click its destination, or drag it |
 | Show or hide grid lines | G. Snapping stays on |
@@ -94,6 +104,6 @@ $run.ExitCode
 
 For gameplay-only tests configure with `-DDAYBLOOM_GAME=OFF`. This path needs only CMake and a C++20 compiler.
 
-The [phase plan](docs/Plan.md) lists shipped work and remaining scope. The [life simulation architecture proposal](docs/LifeSimArchitecture.md) describes future work on shared time, resident identity and interactions. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [materials guide](docs/Materials.md) explains the PBR textures and how to replace them. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
+The [phase plan](docs/Plan.md) lists shipped work and remaining scope. The [life simulation implementation plan](docs/LifeSimImplementation.md) covers shared time, resident identity, interactions and neighborhood tests. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [materials guide](docs/Materials.md) explains the PBR textures and how to replace them. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
 
 Version 8 saves remember each resident's AI mode, current action and future random choices. Versions 1 through 7 load in this build. Keep a copy before saving if you plan to open the home in an older build.

@@ -44,7 +44,7 @@ void main() {
         float fade=1.-smoothstep(6.+seed*5.,10.+seed*6.,dist);
         vec2 axis=vec2(cos(seed*37.),sin(seed*37.));
         vec2 bend=vec2(.82,.34)*(.33+gust(position.xz))+axis*.24;
-        for(int i=0;i<4;i++) {
+        for(int i=0;i<5;i++) {
             vec2 delta=position.xz-frame.actors[i].xz;
             if(frame.actors[i].w>0.) bend+=delta/max(.03,length(delta))*
                 (1.-smoothstep(.08,frame.actors[i].w,length(delta)));

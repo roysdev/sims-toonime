@@ -1,6 +1,10 @@
 # Daybloom life simulation implementation plan
 
-**Status** — Proposed work. The [architecture proposal](LifeSimArchitecture.md) explains the design. This plan defines the order of changes, the parts of the game they affect and how to verify each one. It follows the [game roadmap](Plan.md) and keeps the existing C++20, Vulkan and headless household targets.
+**Status** — Phases A–G have a playable implementation. The first neighborhood release supports two homes, four members per household and one visiting adult. Additional storeys, larger populations and aging remain separate extensions.
+
+The [headless scenarios](../tests/sim/scenarios.cpp) cover the clock, household, dinner and week. Run `build-sim/Release/household_tests.exe --benchmark` for the three simulation workloads. The [Vulkan playthrough](../tests/playthrough.cpp) also exercises the new controls and renders the household and visit scenes.
+
+The [architecture proposal](LifeSimArchitecture.md) explains the design. The original implementation sequence and review criteria below follow the [game roadmap](Plan.md). The code retains the C++20, Vulkan and headless household targets. The actual implementations of [time](../src/sim/clock.cpp), [meals](../src/sim/dinner.cpp), [saves](../src/sim/save.cpp) and [neighborhoods](../src/sim/neighborhood.cpp) are separate translation units. The roster, navigation and object interactions remain in [game.cpp](../src/game.cpp).
 
 **First decision** — Build the smallest simulation that can run a reliable morning for four people. Keep the current catalog, controls and one-to-four adult household limit for that release. Add richer behavior and more homes once shared actions survive interruptions, edits and reloads.
 
@@ -13,7 +17,7 @@
 | 3. Dinner for two | [F](#phase-f) | A resident cooks, shares a meal, talks while seated and remembers the evening. That experience affects a later choice. |
 | 4. A week in town | [G](#phase-g) | Play two households, visit a neighbor, return to an edited home and reconcile a week of work and bills. |
 
-Plan for **32 reviewable steps** across seven phases. A step can take several changes. Keep the application buildable between them. The order reflects dependencies. Use the first milestone to measure delivery pace before setting dates for later work.
+The plan groups **32 reviewable steps** across seven phases. A step can take several changes. Keep the application buildable between them. The order reflects dependencies. Use the first milestone to measure delivery pace before setting dates for later work.
 
 | Phase | Steps | Depends on | Main risk |
 | --- | ---: | --- | --- |
@@ -253,4 +257,4 @@ The tolerances and performance threshold are starting review criteria. A4 establ
 | After G | Family history and aging | Store family ties independently of residence. Move an adult out, celebrate a scheduled birthday during a visit and verify one age transition after reload. |
 | After G | Larger populations and release features | Increase active and background populations in measured steps. Test multiple save slots, recovery, scalable UI and a clean offline install. |
 
-**First change to implement** — Start with A1 and A2 in the headless test suite. Deliver the repeatable chat comparison, an unchanged playable build and a command that reproduces the difference. Keep the roster refactor in B separate from this first review.
+**Original starting point** — Start with A1 and A2 in the headless test suite. Deliver the repeatable chat comparison, an unchanged playable build and a command that reproduces the difference. Keep the roster refactor in B separate from this first review.

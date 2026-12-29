@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui.hpp"
+#include "sim/neighborhood.hpp"
 #include "resident.hpp"
 #include "portraits.hpp"
 #include <GLFW/glfw3.h>
@@ -44,7 +45,9 @@ class App {
     std::vector<Vertex> mesh;
     glm::mat4 matrix{1};
     Color sky{};
-    Game game;
+    Neighborhood town;
+    Game& game = town.active;
+    bool showTown = false;
     Screen screen = Screen::Home;
     Dialog dialog = Dialog::None;
     bool sound = true, typing = false, selectName = false, dirty = false, overwrite = false;
@@ -52,7 +55,7 @@ class App {
     std::optional<Cell> chainStart, contextTarget;
     Point actionCenter{}, pickupPoint{};
     bool pickingUp = false;
-    bool showDecisions=false;
+    bool showDecisions = false;
     ResidentId followResident;
     int grassBlades = 4;
     bool shadows = true;

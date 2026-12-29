@@ -535,7 +535,7 @@ void olderSaves() {
         std::ifstream f(save.path);
         std::string data((std::istreambuf_iterator<char>(f)), {});
         f.close();
-        CHECK(data.starts_with("DAYBLOOM 12") && data.find("flor.ue5") != std::string::npos);
+        CHECK(data.starts_with("DAYBLOOM 13") && data.find("flor.ue5") != std::string::npos);
         CHECK(old.load(save.path) && old.current().activity() == Tool::Fridge && old.current().actionLeft() == 12);
         data.replace(data.find("fridge"), 6, "bogus");
         std::ofstream(save.path) << data;

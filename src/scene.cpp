@@ -1984,6 +1984,14 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
         bool custom = view.imported(i, game.selected());
         Mesh actor = m.local({float(r.x), metric::floorY, float(r.z)}, yaw(r.yaw));
         const auto* active = view.building ? nullptr : game.activeObject(i);
+        if(active && r.offer()==Offer::Dine){
+            if(auto* table=game.house.find(r.table)){
+                auto plate=atObject(m,*table);
+                auto side=toObjectLocal(*table,centerOf(*active)).x<0?-.569f:.569f;
+                plate.puff({side,metric::tableTop+.034f,0},{.101f,.046f,.097f},rgb(0xffb447),10,5);
+                plate.puff({side+.034f,metric::tableTop+.067f,.013f},{.04f,.021f,.032f},rgb(0x78ae52),7,4);
+            }
+        }
         if (active)
             performActivity(m, actor, *active, r, view, custom);
         else if (!custom)

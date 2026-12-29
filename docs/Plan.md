@@ -60,7 +60,7 @@ See the [implementation sequence and acceptance checks](VisualOverhaul.md). The 
 
 ### Neighborhood life
 
-> Let a household visit another property, meet neighbors and return home without losing building changes. Persist multiple households per world. Add career schedules and a weekly household budget. Test two households over one week and verify that no shift pays twice.
+The first two-home milestone supports visits, optional scheduled careers, weekly bills and save recovery. The [seven-day scenario](LifeSimImplementation.md#seven-day-acceptance-scenario) verifies both household balances across visits and reloads. Additional lots and larger visiting groups are future extensions.
 
 ### Release quality
 

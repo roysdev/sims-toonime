@@ -31,7 +31,7 @@ struct SceneOptions {
     bool shadows = true;
     int grassBlades = 4;
     std::vector<Wall> editedWalls;
-    std::array<bool, 4> customModels{};
+    std::array<bool, 5> customModels{};
     bool imported(int i, int selected) const { return customModels[i] || (i == selected && customModel); }
 };
 

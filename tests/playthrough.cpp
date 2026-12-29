@@ -88,7 +88,8 @@ void App::smoke(const fs::path& directory) {
         auto initial = resident();
         auto crown = [](const auto& vertices) {
             float y = 0;
-            for (auto& v : vertices) y = std::max(y, v.pos.y);
+            for (auto& v : vertices)
+                y = std::max(y, v.pos.y);
             return y;
         };
         float height = crown(initial);
@@ -682,7 +683,8 @@ void App::smoke(const fs::path& directory) {
     portraitClick.mouse = Point{cx - 563 + 49, ui.h - 143 + 49} * ui.scale;
     portraitClick.secondary = true;
     frame(w, h, portraitClick, 0);
-    require(followResident && glm::distance(pan, Point{game.current().x, game.current().z} - game.size() * .5f) < 1.5f);
+    require(followResident &&
+            glm::distance(pan, Point{game.current().x, game.current().z} - game.size() * .5f) < 1.5f);
     portraitClick.secondary = false;
     portraitClick.mouse = {w * .5f, h * .5f};
     portraitClick.dragging = true;
@@ -911,5 +913,87 @@ void App::smoke(const fs::path& directory) {
     waterView(0, "coast-evening.png", 4.8f, 18.5f);
     waterView(1, "pools.png");
     waterView(2, "river.png");
+
+    // A household view and a visiting resident use distinct portrait/model slots.
+    town = Neighborhood{};
+    game.current().person = {"Mira", true, 1, 3, 2};
+    require(game.buy(0, 0));
+    Game neighbors;
+    require(neighbors.addResident({"Val", false, 3, 2, 4}) && neighbors.addResident({"Rin", true, 0, 5, 2}) &&
+            neighbors.addResident({"Ali", false, 1, 1, 3}));
+    require(neighbors.buy(0, 1) && neighbors.starter(true));
+    neighbors.house.metric = true;
+    require(town.connect(std::move(neighbors)) && town.visit());
+    town.advanceTo(game.now() + 15000000);
+    require(game.count() == 5 && game.controllable() == 4);
+    go(Screen::Live);
+    resetView();
+    key(GLFW_KEY_F6);
+    require(showTown);
+    socialTarget = game.guestId();
+    require(town.save(directory / "visit.daybloom") && town.load(directory / "visit.daybloom"));
+    capture("visit");
+    click(ui.w - 306, 292);
+    require(town.traveling());
+    frame(w, h, {}, 5);
+    require(game.count() == 1 && !game.visiting());
+
+    // A real counter menu order persists through preparation and dining.
+    town = Neighborhood{};
+    require(game.addResident({"Leo", false, 3, 2, 1}) && game.buy(0, 0) && game.select(0));
+    for (int i = 0; i < game.count(); ++i)
+        game.member(i).setAutonomy(Autonomy::Off);
+    require(game.build({Tool::Counter, {5, 10}}) && game.build({Tool::Chair, {6, 9}, {}, 2}) &&
+            game.build({Tool::Chair, {7, 9}, {}, 2}));
+    require(game.build({Tool::Table, {6, 8}}));
+    go(Screen::Live);
+    resetView();
+    actionCenter = {cx, cy};
+    contextTarget = Cell{5, 10};
+    capture("cook-menu");
+    click(cx, cy - 124);
+    require(game.current().offer() == Offer::Cook);
+    frame(w, h, {}, 9);
+    require(game.meal.servings == 2);
+    require(game.enqueue(game.member(0).id, {6, 9}, Offer::Dine));
+    require(game.enqueue(game.member(1).id, {7, 9}, Offer::Dine));
+    key(GLFW_KEY_F4);
+    require(showDecisions && game.atDinner(game.selectedId()));
+    capture("dinner");
+    frame(w, h, {}, 3);
+    require(game.friendship(1) == 12 && game.current().memories.size() == 1);
+
+    // Preserve the sleeper's orders through a repaint and a mid-shower reload.
+    town = Neighborhood{};
+    require(game.addResident({"Sam", false}) && game.addResident({"Bea"}) && game.addResident({"Lee", false}));
+    require(game.buy(0, 2) && game.starter(true));
+    game.house.metric = true;
+    for (int i = 0; i < 4; ++i)
+        game.member(i).setAutonomy(Autonomy::Off);
+    auto fixture = [&](Tool t) {
+        for (auto& object : game.house.objects)
+            if (object.type == t) return centerOf(object);
+        throw std::runtime_error("Missing morning fixture");
+    };
+    auto a = game.member(0).id, b = game.member(1).id, c = game.member(2).id, d = game.member(3).id;
+    require(game.hire(d, 0) && game.work(d));
+    require(game.interact(c, fixture(Tool::Bed)) && game.enqueue(c, {0, 0}));
+    require(game.interact(a, fixture(Tool::Shower)) && !game.interact(b, fixture(Tool::Shower)));
+    require(game.cancelCurrent(a) && game.interact(b, fixture(Tool::Shower)));
+    auto wall = game.house.walls.front();
+    require(game.build({Tool::WallPaint, wall.at, wall.at, 1, wall.alongX ? 0 : 3}) && game.undo() &&
+            game.redo());
+    for (int i = 0; i < 50 && game.member(b).moving(); ++i)
+        game.tick(.25);
+    require(game.member(b).busy() && game.member(c).queued() == 1);
+    require(town.save(directory / "morning.daybloom") && town.load(directory / "morning.daybloom"));
+    go(Screen::Live);
+    resetView();
+    capture("morning");
+    game.speed = 3;
+    game.tick(game.member(b).actionLeft() / 60);
+    require(game.member(b).hygiene == 100 && game.member(c).busy());
+    game.tick(4);
+    require(game.member(d).earned == 128);
 }
 } // namespace toon

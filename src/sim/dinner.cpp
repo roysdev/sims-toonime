@@ -28,7 +28,7 @@ ObjectId Game::tableAt(const Object& chair) const {
 }
 bool Game::canServe(const Resident& who, const Object& item, Offer offer) const {
     if (cooking(offer)) {
-        if (item.type != Tool::Counter || funds < 20 || meal.servings ||
+        if (who.id == guest || item.type != Tool::Counter || funds < 20 || meal.servings ||
             (offer == Offer::Special && !who.cookingXP))
             return false;
         for (int i = 0; i < count(); ++i)

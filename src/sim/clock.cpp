@@ -35,13 +35,17 @@ SimTime Game::now() const {
 void Game::tick(double seconds) {
     events.clear();
     if (!size() || speed < 1 || speed > 3 || !std::isfinite(seconds) || seconds <= 0) return;
+    advanceTo(requestTime(seconds));
+}
+SimTime Game::requestTime(double seconds) {
     constexpr int rates[]{0, 3, 12, 60};
     double wanted = std::min(seconds * rates[speed] * unit, double(limit - now())) + fraction;
     const auto elapsed = std::llround(wanted);
     fraction = wanted - elapsed;
     const auto end = std::min(limit, now() + backlog + elapsed);
-    advanceTo(std::min(now() + dayLength, end));
-    backlog = end - now();
+    auto target = std::min(now() + dayLength, end);
+    backlog = end - target;
+    return target;
 }
 
 bool Game::listening(const Resident& r) const {
@@ -50,6 +54,7 @@ bool Game::listening(const Resident& r) const {
     return false;
 }
 void Game::dispatch() {
+    if (background) return;
     // All player queues get a chance before any autonomous decision.
     for (int i = 0; i < count(); ++i) {
         auto& r = member(i);
@@ -69,8 +74,8 @@ void Game::dispatch() {
     }
     for (int i = 0; i < count(); ++i) {
         auto& r = member(i);
-        if (r.working() || r.moving() || r.busy() || r.mode == Autonomy::Off || r.autonomyDelay > 0 ||
-            listening(r))
+        if (r.id == departing || r.working() || r.moving() || r.busy() || r.mode == Autonomy::Off ||
+            r.autonomyDelay > 0 || listening(r))
             continue;
         if (!chooseActivity(r) && (r.mode != Autonomy::Intelligent || !wander(r))) r.autonomyDelay = 20;
     }
@@ -84,6 +89,13 @@ void Game::advanceTo(SimTime target) {
         dispatch();
         updateDinner();
         auto step = std::min(target - time, dayLength - time % dayLength);
+        constexpr SimTime startShift = 540 * unit;
+        if (time % dayLength < startShift) step = std::min(step, startShift - time % dayLength);
+        if (background) {
+            auto today = time % dayLength;
+            for (int hour : {7, 12, 18, 22})
+                if (hour * 60 * unit > today) step = std::min(step, hour * 60 * unit - today);
+        }
         if (dinner.id.value) step = std::min(step, dinner.end - time);
         for (int i = 0; i < count(); ++i) {
             auto& r = member(i);
@@ -101,7 +113,7 @@ void Game::advanceTo(SimTime target) {
         }
         // No shared effect may run until everyone has reached this instant.
         enum Due { None, Pay, Use, Arrival };
-        std::array<Due, 4> due{};
+        std::array<Due, 5> due{};
         auto decrement = [step](double& timer) {
             timer = minutes(std::max<SimTime>(0, duration(timer) - step));
             return timer == 0;
@@ -130,6 +142,18 @@ void Game::advanceTo(SimTime target) {
         time += step;
         day = int(time / dayLength) + 1;
         minute = minutes(time % dayLength);
+        if (background)
+            for (int i = 0; i < count(); ++i) {
+                auto& r = member(i);
+                if (r.mode == Autonomy::Off || r.busy() || r.working() || r.moving() || due[i] != None)
+                    continue;
+                if (minute == 420 || minute == 720 || minute == 1080) r.hunger = 95;
+                if (minute == 420) {
+                    r.hygiene = 90;
+                    r.bladder = 95;
+                }
+                if (minute == 1320) r.energy = 100;
+            }
         updateDinner();
         for (int i = 0; i < count(); ++i) {
             auto& r = member(i);
@@ -153,6 +177,13 @@ void Game::advanceTo(SimTime target) {
                 arrive(r);
                 if (!r.busy()) events.push_back({time, r.id, Outcome::Arrived, r.message, automatic, action});
             }
+        if (time % dayLength == startShift) {
+            for (int i = 0; i < count(); ++i) {
+                auto& r = member(i);
+                if (r.dailyShift && !r.working() && r.lastShift != day && r.id != guest && r.id != departing)
+                    work(r.id);
+            }
+        }
         updateDinner();
     }
 }

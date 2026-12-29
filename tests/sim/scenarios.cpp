@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "sim/neighborhood.hpp"
 #include "layout.hpp"
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,9 @@ struct TempSave {
     ~TempSave() {
         std::error_code ec;
         std::filesystem::remove(path, ec);
+        auto backup = path;
+        backup += ".bak";
+        std::filesystem::remove(backup, ec);
     }
 };
 
@@ -49,6 +53,108 @@ void identity() {
     TempSave save;
     REQUIRE(g.save(save.path) && g.load(save.path));
     REQUIRE(g.member(kai).working() && g.member(kai).person.name == "Kai" && g.indexOf(removed) < 0);
+}
+void week(bool reload, bool extraSwitches) {
+    constexpr SimTime min = 1000000, day = 1440 * min;
+    TempSave save;
+    Neighborhood town;
+    auto& g = town.active;
+    Game other;
+    REQUIRE(g.buy(0, 0) && other.buy(0, 1));
+    REQUIRE(other.build({Tool::Counter, {7, 14}}));
+    g.current().setAutonomy(Autonomy::Off);
+    other.current().setAutonomy(Autonomy::Off);
+    g.funds = other.funds = 1000;
+    auto traveler = g.selectedId();
+    REQUIRE(town.connect(other));
+    auto checkpoint = [&] {
+        if (reload) REQUIRE(town.save(save.path) && town.load(save.path));
+    };
+    REQUIRE(g.build({Tool::Plant, {2, 2}}) && g.funds == 955);
+    REQUIRE(town.switchHome() && g.funds == 1000 && town.switchHome());
+    town.advanceTo(day + 1380 * min);
+    REQUIRE(g.hire(2) && g.work() && !g.work());
+    town.advanceTo(2 * day + 60 * min);
+    checkpoint();
+    REQUIRE(town.switchHome());
+    town.advanceTo(2 * day + 420 * min);
+    REQUIRE(town.away().stats.searches == 0);
+    REQUIRE(town.switchHome() && g.funds == 1315);
+    town.advanceTo(3 * day + 480 * min);
+    REQUIRE(town.visit() && !town.switchHome());
+    town.advanceTo(g.now() + 5 * min);
+    checkpoint();
+    town.advanceTo(g.now() + 10 * min);
+    REQUIRE(g.visiting() && g.guestId() == traveler && g.count() == 2 && g.controllable() == 1 && !g.select(1));
+    REQUIRE(town.away().count() == 0 && g.funds == 1000);
+    REQUIRE(g.enqueue(g.selectedId(), {7, 14}, Offer::Cook));
+    town.advanceTo(g.now() + 30 * min);
+    REQUIRE(g.funds == 980 && g.meal.servings == 2);
+    REQUIRE(g.socialize(1));
+    town.advanceTo(g.now() + 60 * min);
+    REQUIRE(g.friendship(1) == 12);
+    town.advanceTo(4 * day + 480 * min);
+    checkpoint();
+    REQUIRE(town.visit());
+    town.advanceTo(g.now() + 15 * min);
+    REQUIRE(g.selectedId() == traveler && g.house.objectAt({2, 2}) && g.count() == 1);
+    REQUIRE(town.switchHome() && g.hire(0) && g.work());
+    if (extraSwitches) REQUIRE(town.switchHome());
+    town.advanceTo(g.now() + 240 * min);
+    if (extraSwitches) REQUIRE(town.switchHome());
+    REQUIRE(g.funds == 1108);
+    town.advanceTo(5 * day + 480 * min);
+    REQUIRE(town.switchHome() && town.switchHome());
+    checkpoint();
+    town.advanceTo(6 * day + 480 * min - 1);
+    checkpoint();
+    town.advanceTo(g.now() + 1);
+    checkpoint();
+    REQUIRE(g.funds == 1008 && town.away().funds == 1215);
+    for (auto id : {HouseholdId::First, HouseholdId::Second}) {
+        REQUIRE(town.account(id).lastBill == 1 && town.account(id).shiftsPaid == 1);
+    }
+    if (reload) {
+        REQUIRE(town.save(save.path));
+        std::ofstream(save.path) << "DAYBLOOM_TOWN 1\n0 0 ";
+        REQUIRE(!town.load(save.path) && g.funds == 1008);
+        REQUIRE(town.recover(save.path) && g.funds == 1008);
+        town.advanceTo(g.now() + day);
+        REQUIRE(g.funds == 1008 && town.away().funds == 1215);
+    }
+}
+void attendance() {
+    Neighborhood town;
+    auto& g = town.active;
+    REQUIRE(g.buy(0, 0) && g.hire(0) && !g.current().dailyShift);
+    g.current().dailyShift = true;
+    REQUIRE(town.createNeighbor() && town.switchHome());
+    town.advanceTo(540000000);
+    REQUIRE(town.away().current().working());
+    TempSave save;
+    REQUIRE(town.save(save.path) && town.load(save.path));
+    town.advanceTo(780000000);
+    REQUIRE(town.away().current().earned == 128);
+    REQUIRE(town.switchHome() && g.current().dailyShift);
+    town.advanceTo(2220000000LL);
+    REQUIRE(g.current().earned == 256 && town.account(HouseholdId::First).shiftsPaid == 2);
+    REQUIRE(g.hire(2) && !g.current().dailyShift);
+}
+void visitors() {
+    Neighborhood town;
+    auto& g = town.active;
+    REQUIRE(g.buy(0, 0));
+    Game other;
+    REQUIRE(other.addResident({"A"}) && other.addResident({"B"}) && other.addResident({"C"}) &&
+            other.buy(0, 1));
+    REQUIRE(town.connect(other) && town.visit());
+    town.advanceTo(g.now() + 15000000);
+    REQUIRE(g.count() == 5 && g.controllable() == 4 && !g.select(4));
+    TempSave save;
+    REQUIRE(town.save(save.path) && town.load(save.path));
+    REQUIRE(g.count() == 5 && town.visit());
+    town.advanceTo(g.now() + 15000000);
+    REQUIRE(g.count() == 1 && town.away().count() == 4);
 }
 void preferences() {
     Game g;
@@ -322,6 +428,11 @@ void benchmark() {
 void simulationScenarios(bool measure) {
     fixtures();
     identity();
+    week(false, false);
+    week(true, false);
+    week(true, true);
+    attendance();
+    visitors();
     preferences();
     dinnerForTwo();
     morning();

@@ -53,8 +53,21 @@ bool Game::save(const std::filesystem::path& path) {
     if (ec) return false;
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
+    if (!encode(out)) return false;
+    out.close();
+    if (out) std::filesystem::rename(temporary, path, ec);
+    if (!out || ec) {
+        std::filesystem::remove(temporary, ec);
+        return false;
+    }
+    current().message = "Household saved.";
+    return true;
+}
+
+bool Game::encode(std::ostream& out) const {
+    if (!valid()) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 12\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 13\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -120,27 +133,24 @@ bool Game::save(const std::filesystem::path& path) {
         for (auto& m : r.memories)
             out << m.event.value << ' ' << m.friendId.value << ' ' << m.when << '\n';
     }
+    for (int i = 0; i < count(); ++i)
+        out << member(i).dailyShift << '\n';
     out << "END\n";
-    out.close();
-    if (out) std::filesystem::rename(temporary, path, ec);
-    if (!out || ec) {
-        std::filesystem::remove(temporary, ec);
-        return false;
-    }
-    current().message = "Household saved.";
-    return true;
+    return bool(out);
 }
-
 bool Game::load(const std::filesystem::path& path) {
     current().message = "Save unavailable or invalid.";
     std::error_code ec;
     if (std::filesystem::file_size(path, ec) > 4 * 1024 * 1024 || ec) return false;
     std::ifstream in(path, std::ios::binary);
+    return decode(in);
+}
+bool Game::decode(std::istream& in, bool nested) {
     in.imbue(std::locale::classic());
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 12) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 13) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.current().person.name) >> g.current().person.female >>
               g.current().person.skin >> g.current().person.hair >> g.current().person.outfit))
@@ -198,8 +208,9 @@ bool Game::load(const std::filesystem::path& path) {
             s.type = static_cast<Tool>(tool);
         }
         int selectedIndex;
-        if (!(in >> g.residents >> selectedIndex) || g.residents < 1 || g.residents > 4 || selectedIndex < 0 ||
-            selectedIndex >= g.residents)
+        if (!(in >> g.residents >> selectedIndex) || g.residents < (nested ? 0 : 1) ||
+            g.residents > (nested ? 5 : 4) ||
+            (g.residents == 0 ? selectedIndex != -1 : (selectedIndex < 0 || selectedIndex >= g.residents)))
             return false;
         g.nextResident = g.residents;
         if (version >= 9 && (!(in >> g.nextResident) || g.nextResident < g.residents)) return false;
@@ -210,7 +221,10 @@ bool Game::load(const std::filesystem::path& path) {
                 if (g.member(j).id.value == id) return false;
             g.member(i).id = ResidentId{id};
         }
-        g.select(selectedIndex);
+        if (g.count())
+            g.select(selectedIndex);
+        else
+            g.focus = {};
     }
     for (int i = 0; i < g.count(); ++i) {
         auto& r = g.member(i);
@@ -359,10 +373,16 @@ bool Game::load(const std::filesystem::path& path) {
              d.end > g.now() + 8000000 || !g.tablePartners(g.member(d.first), g.member(d.second))))
             return false;
     }
+    if (version >= 13)
+        for (int i = 0; i < g.count(); ++i) {
+            auto& r = g.member(i);
+            if (!(in >> r.dailyShift) || (r.dailyShift && r.career < 0)) return false;
+        }
     if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;
     *this = std::move(g);
-    current().message = version < 8 ? "Choose AI / Intelligent for each resident to let them explore."
-                                    : "Welcome home, " + current().person.name + "!";
+    if (count())
+        current().message = version < 8 ? "Choose AI / Intelligent for each resident to let them explore."
+                                        : "Welcome home, " + current().person.name + "!";
     return true;
 }
 

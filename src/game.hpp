@@ -2,6 +2,7 @@
 
 #include <array>
 #include <map>
+#include <iosfwd>
 #include <compare>
 #include <deque>
 #include <filesystem>
@@ -197,6 +198,7 @@ struct Dinner {
 struct Resident {
     int cookingXP = 0;
     bool cookingGoal = false;
+    bool dailyShift = false;
     SimTime happyUntil = 0;
     std::deque<Memory> memories;
     std::string decision, alternative, rejected;
@@ -232,6 +234,7 @@ struct Resident {
 
   private:
     friend class Game;
+    friend class Neighborhood;
     struct Command {
         Cell at;
         ResidentId partner;
@@ -264,6 +267,7 @@ struct SimulationStats {
     unsigned long long searches = 0, candidates = 0, retries = 0;
 };
 class Game {
+    friend class Neighborhood;
     using Command = Resident::Command;
 
   public:
@@ -283,6 +287,10 @@ class Game {
     int day = 1, speed = 1;
     double minute = 480;
     int count() const { return residents; }
+    int controllable() const { return residents - int(bool(guest)); }
+    bool visiting() const { return bool(guest); }
+    bool traveling(ResidentId id) const { return id == departing; }
+    ResidentId guestId() const { return guest; }
     int selected() const { return indexOf(focus); }
     Resident& member(int i);
     const Resident& member(int i) const;
@@ -308,6 +316,7 @@ class Game {
     bool buy(int worldIndex, int lotIndex);
     class Preview {
         friend class Game;
+        friend class Neighborhood;
         Plan plan;
         House result;
         Quote estimate;
@@ -359,7 +368,13 @@ class Game {
     unsigned long long nextAction = 1;
     void releasePartner(ResidentId id);
     int nextResident = 1;
-    std::array<Resident, 4> roster;
+    std::array<Resident, 5> roster;
+    ResidentId guest, departing;
+    bool background = false;
+    bool encode(std::ostream&) const;
+    bool decode(std::istream&, bool nested = false);
+    SimTime requestTime(double seconds);
+    std::optional<Cell> arrivalPoint() const;
     std::map<std::pair<ResidentId, ResidentId>, int> friends;
     int affinity(ResidentId first, ResidentId second) const;
     bool occupied(Cell c) const;

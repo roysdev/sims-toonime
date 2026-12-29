@@ -448,7 +448,7 @@ const Object* Game::activeObject(int i) const {
     return r.busy() && !r.socializing() ? house.find(r.object) : nullptr;
 }
 bool Game::select(int i) {
-    if (i < 0 || i >= count()) return false;
+    if (i < 0 || i >= controllable()) return false;
     focus = member(i).id;
     return true;
 }
@@ -931,7 +931,7 @@ std::string Game::queueLabel(const Resident& actor, int i) const {
     return object ? label(object->type) : "Walk here";
 }
 bool Game::cancelQueued(ResidentId source, int i) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     if (i < 0 || i >= actor.queued()) return false;
     actor.queue.erase(actor.queue.begin() + i);
@@ -939,7 +939,7 @@ bool Game::cancelQueued(ResidentId source, int i) {
     return true;
 }
 bool Game::cancelCurrent(ResidentId source) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     if (actor.working()) {
         actor.action = {};
@@ -954,6 +954,7 @@ bool Game::cancelCurrent(ResidentId source) {
     return true;
 }
 bool Game::schedule(Resident& actor, Command cmd) {
+    if (cmd.partner && cmd.partner == departing) return false;
     if (!cmd.partner) {
         auto* item = house.objectAt(cmd.at);
         if (item)
@@ -981,17 +982,17 @@ bool Game::schedule(Resident& actor, Command cmd) {
     return true;
 }
 bool Game::enqueue(ResidentId source, Cell c, Offer intent) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     return schedule(actor, {c, {}, false, intent});
 }
 bool Game::enqueueSocial(ResidentId source, int i, bool joke) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     return i >= 0 && i < count() && schedule(actor, {{}, member(i).id, joke});
 }
 bool Game::socialize(ResidentId source, int i, bool joke) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     if (actor.working() || !size() || i < 0 || i >= count() || member(i).id == actor.id) return false;
     if (!navigate(actor, {{}, member(i).id, joke})) {
@@ -1002,7 +1003,7 @@ bool Game::socialize(ResidentId source, int i, bool joke) {
     return true;
 }
 bool Game::interact(ResidentId source, Cell c) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     if (actor.working()) {
         actor.message = "Your resident is at work.";
@@ -1086,6 +1087,7 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
     if (cmd.ground && house.objectAt(cmd.at)) return false;
     Object companion{};
     if (cmd.partner) {
+        if (cmd.partner == departing) return false;
         const auto& other = member(cmd.partner);
         if (other.working() || other.busy() || (other.moving() && (fromAI || !other.exploring()))) return false;
         for (int i = 0; i < count(); ++i)
@@ -1474,7 +1476,7 @@ void Game::finishUse(Resident& actor) {
 }
 
 bool Game::hire(ResidentId source, int index) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     if (actor.working()) {
         actor.message = "Finish the shift before switching jobs.";
@@ -1482,6 +1484,7 @@ bool Game::hire(ResidentId source, int index) {
     }
     if (!size() || index < 0 || index >= static_cast<int>(careers.size()) || actor.career == index)
         return false;
+    actor.dailyShift = false;
     actor.career = index;
     actor.shifts = actor.level = 0;
     actor.message = std::string("Hired as a ") + careers[actor.career].name + "!";
@@ -1493,7 +1496,7 @@ int Resident::hourlyPay() const {
 }
 
 bool Game::work(ResidentId source) {
-    if (indexOf(source) < 0) return false;
+    if (indexOf(source) < 0 || source == guest || source == departing) return false;
     auto& actor = member(source);
     if (actor.career < 0) {
         actor.message = "Choose a career first.";
@@ -1532,10 +1535,20 @@ void Game::finishShift(Resident& actor) {
     actor.autonomyDelay = 15;
 }
 
+std::optional<Cell> Game::arrivalPoint() const {
+    for (int z = size() - 1; z >= 0; --z)
+        for (int x = 0; x < size(); ++x) {
+            Cell tile{x, z}, point{x + .5, z + .5};
+            if (occupied(tile)) continue;
+            if (house.metric ? vacant(house, point) : !house.objectAt(tile) && !house.poolAt(tile))
+                return point;
+        }
+    return {};
+}
 bool Game::valid() const {
     const int n = size();
     if (!n || day < 1 || day > 10'000'000 || speed < 0 || speed > 3 || !(minute >= 0 && minute < 1440) ||
-        count() < 1 || count() > 4 || selected() < 0)
+        count() < 0 || count() > 5 || (count() && selected() < 0))
         return false;
     if (funds < 0 || funds > balanceLimit(*this)) return false;
 
