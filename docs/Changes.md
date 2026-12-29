@@ -60,9 +60,11 @@ New residents start in **Intelligent** mode. They explore, seek care, use object
 
 Watch [two residents explore](../large_assets/images/screenshots/exploring.png) before giving an order. Reload during a walk and check the destination and each resident's AI mode.
 
-### 11:45 · Codex · Shared measurements
+### 11:45 · Codex · Shared measurements · `636ca38`
 
 One world unit is one metre. The [measurement definitions](../src/measurements.hpp) set reference heights of 1.69 m and 1.81 m and share seat, mattress, counter and doorway measurements with rendering and interaction poses. Check the **Look** height and the Build preview’s width × depth × height. The [scale test](../tests/scale_tests.cpp) measures geometry alongside the household tests.
+
+Use the [orthographic scale view](../large_assets/images/screenshots/scale.png) to compare counter, doorway and resident heights without perspective distortion.
 
 ### 12:05 · Codex · Water at the coast, river and pool
 
