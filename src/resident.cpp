@@ -419,16 +419,10 @@ struct Rig {
             angle = rotationRadians(item->rotation);
         }
         glm::mat3 axes(glm::rotate(M(1), angle, V(0, 1, 0)));
-        if (seat.height) {
-            origin += axes * V(0, 0, seat.z);
-            if (use == Tool::Desk) axes = axes * glm::mat3(-1, 0, 0, 0, 1, 0, 0, 0, -1);
-        }
-        if (use == Tool::Bed) {
-            origin += axes * V(metric::sleepingCrownX + metric::residentHeight(person.female),
-                               metric::sleepingBackY, 0);
-            axes = axes * glm::mat3(0, 0, -1, -1, 0, 0, 0, 1, 0);
-        }
-        if (use == Tool::Shower) origin.y += metric::showerTray;
+        auto contact=metric::contact(use,person.female);
+        origin+=axes*V(contact.x,contact.y,contact.z);
+        if(contact.turn)axes=axes*glm::mat3(-1,0,0,0,1,0,0,0,-1);
+        if(use==Tool::Bed)axes=axes*glm::mat3(0,0,-1,-1,0,0,0,1,0);
         std::vector<Vertex> posed;
         posed.reserve(points.size());
         float bodyWidth = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;

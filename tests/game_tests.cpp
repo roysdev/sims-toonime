@@ -216,7 +216,10 @@ void movement() {
     resumed.tick(resumed.current().actionLeft() / 3);
     CHECK(!resumed.current().busy() && resumed.current().hunger == 100);
     CHECK(resumed.interact({10, 10}) && resumed.current().moving());
-    CHECK(resumed.build({Tool::Wall, {7, 7}, {7, 9}}) && !resumed.current().moving());
+    resumed.current().setAutonomy(Autonomy::Off);
+    CHECK(resumed.build({Tool::Wall, {7, 7}, {7, 9}}) && resumed.current().moving());
+    resumed.tick(10);
+    CHECK(resumed.current().cell()==Cell{10,10} && !resumed.current().moving());
 }
 
 void needs() {

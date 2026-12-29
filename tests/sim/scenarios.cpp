@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "layout.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -48,6 +49,60 @@ void identity() {
     TempSave save;
     REQUIRE(g.save(save.path) && g.load(save.path));
     REQUIRE(g.member(kai).working() && g.member(kai).person.name == "Kai" && g.indexOf(removed) < 0);
+}
+void morning() {
+    Game g;
+    REQUIRE(g.addResident({"A"}) && g.addResident({"B"}) && g.addResident({"C"}));
+    REQUIRE(g.buy(0, 2) && g.starter(true));
+    g.house.metric = true;
+    for (int i = 0; i < 4; ++i)
+        g.member(i).setAutonomy(Autonomy::Off);
+    auto spot = [&](Tool type) {
+        for (auto& item : g.house.objects)
+            if (item.type == type) return centerOf(item);
+        throw std::runtime_error("Missing object");
+    };
+    auto first = g.member(0).id, second = g.member(1).id, sleeper = g.member(2).id, worker = g.member(3).id;
+    REQUIRE(g.hire(worker, 0) && g.work(worker));
+    REQUIRE(g.interact(sleeper, spot(Tool::Bed)) && g.enqueue(sleeper, {0, 0}));
+    REQUIRE(g.interact(first, spot(Tool::Shower)) && !g.interact(second, spot(Tool::Shower)));
+    REQUIRE(g.cancelCurrent(first) && g.interact(second, spot(Tool::Shower)));
+    auto wall = g.house.walls.front();
+    REQUIRE(g.build({Tool::WallPaint, wall.at, wall.at, 1, wall.alongX ? 0 : 3}));
+    REQUIRE(g.undo() && g.redo());
+    for (int i = 0; i < 50 && g.member(second).moving(); ++i)
+        g.tick(.25);
+    REQUIRE(g.member(second).busy() && g.member(sleeper).queued() == 1);
+    g.tick(1);
+    TempSave temp;
+    REQUIRE(g.save(temp.path) && g.load(temp.path));
+    g.speed = 3;
+    g.tick(g.member(second).actionLeft() / 60);
+    REQUIRE(g.member(second).hygiene == 100 && g.member(sleeper).busy());
+    g.tick(4);
+    REQUIRE(g.member(worker).earned == 128);
+}
+void edits() {
+    Game g;
+    REQUIRE(g.buy(0, 0) && g.build({Tool::Bed, {4, 10}}) && g.build({Tool::Fridge, {8, 10}}));
+    g.current().setAutonomy(Autonomy::Off);
+    REQUIRE(g.interact({5, 10}) && g.enqueue({8, 10}));
+    auto id = g.current().actionId();
+    auto preview = g.preview({Tool::Plant, {2, 2}});
+    REQUIRE(g.build({Tool::Wall, {0, 0}, {1, 0}}));
+    int funds = g.funds;
+    REQUIRE(!g.apply(preview) && g.funds == funds);
+    REQUIRE(g.build({Tool::WallPaint, {0, 0}, {1, 0}, 1}));
+    REQUIRE(g.current().actionId() == id && g.current().busy() && g.current().queued() == 1);
+    REQUIRE(g.undo() && g.redo() && g.current().actionId() == id);
+    REQUIRE(g.relocate({8, 10}, {9, 10}, 0) && g.current().queued() == 1);
+    REQUIRE(g.build({Tool::Sell, {9, 10}}) && !g.current().queued() && g.current().busy());
+    REQUIRE(g.relocate({4, 10}, {3, 10}, 0) && !g.current().busy());
+    REQUIRE(g.interact({3, 10}) && g.current().moving());
+    auto bed = g.current().objectId();
+    REQUIRE(g.relocate({3, 10}, {1, 10}, 0) && g.current().objectId() == bed);
+    g.tick(3);
+    REQUIRE(g.current().busy() && g.activeObject()->id == bed);
 }
 void reservations() {
     auto g = pairHome();
@@ -217,6 +272,8 @@ void benchmark() {
 void simulationScenarios(bool measure) {
     fixtures();
     identity();
+    morning();
+    edits();
     reservations();
     timeline();
     conversation();

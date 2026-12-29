@@ -475,10 +475,53 @@ bool Game::reserved(const Resident& actor, ObjectId id) const {
         if (member(i).id != actor.id && member(i).object == id) return true;
     return false;
 }
-void Game::resetActions() {
+// Revalidate only interactions whose target or remaining route no longer works.
+void Game::reconcile(const House& old) {
+    ++revision;
+    links.clear();
     for (int i = 0; i < count(); ++i) {
-        member(i).interrupt();
-        member(i).queue.clear();
+        auto& r = member(i);
+        std::erase_if(r.queue, [&](auto& cmd) {
+            if (!cmd.object) return false;
+            const auto* item = house.find(cmd.object);
+            if (!item) {
+                r.message = "Queued object was sold.";
+                return true;
+            }
+            cmd.at = house.metric ? centerOf(*item) : item->at;
+            return false;
+        });
+        if (!r.moving() && !r.busy()) continue;
+        auto* target = house.find(r.object);
+        auto* before = old.find(r.object);
+        bool ok =
+            !r.object || (target && before && target->at == before->at && target->rotation == before->rotation);
+        Cell from = house.metric ? Cell{r.x, r.z} : r.cell();
+        for (auto cell : r.route) {
+            if (!ok) break;
+            if (house.metric) {
+                Cell end{cell.x + .5, cell.z + .5};
+                ok = vacant(house, end) && clearWalk(house, from, end);
+                from = end;
+            } else {
+                bool connected = from == cell;
+                for (int side = 0; side < 4; ++side)
+                    if (neighbor(from, side) == cell && !blocked(house, from, side)) connected = true;
+                ok = connected && !house.poolAt(cell) && !house.objectAt(cell);
+                from = cell;
+            }
+        }
+        if (ok && target) ok = house.metric ? inReach(house, from, *target) : adjacentTo(house, from, *target);
+        if (ok && r.partner && r.busy()) ok = canTalk(house, r, member(r.partner));
+        if (ok) continue;
+        if (r.moving() && (!r.object || target)) {
+            Cell end = r.route.back();
+            if (house.metric) end = {end.x + .5, end.z + .5};
+            Command cmd{end, r.partner, r.joking, r.intent, r.object, !r.partner && !r.object};
+            if (navigate(r, cmd, r.automatic)) continue;
+        }
+        r.interrupt();
+        r.message = "The home changed. Action interrupted.";
     }
 }
 int Game::size() const {
@@ -699,6 +742,21 @@ Quote Game::evaluate(const Plan& p, House& next) const {
     return {true, cost, {}};
 }
 
+Game::Preview Game::preview(const Plan& plan) const {
+    Preview p;
+    p.plan = plan;
+    p.revision = revision;
+    p.estimate = evaluate(plan, p.result);
+    return p;
+}
+bool Game::apply(const Preview& p) {
+    if (!p.estimate.valid || p.revision != revision) {
+        current().message = p.estimate.valid ? "Layout changed. Preview again." : p.estimate.message;
+        return false;
+    }
+    // Balance and resident positions can change without a layout revision.
+    return build(p.plan);
+}
 Quote Game::quote(const Plan& plan) const {
     House next;
     return evaluate(plan, next);
@@ -713,7 +771,7 @@ void Game::commit(House&& next, int cost) {
     future.clear();
     house = std::move(next);
     funds -= cost;
-    resetActions();
+    reconcile(past.back().previous);
 }
 
 bool Game::build(const Plan& plan) {
@@ -828,7 +886,7 @@ bool Game::restore(std::deque<Edit>& from, std::deque<Edit>& to) {
     to.push_back({std::move(house), -edit.cost});
     house = std::move(edit.previous);
     from.pop_back();
-    resetActions();
+    reconcile(to.back().previous);
     current().message = &from == &past ? "Edit undone." : "Edit redone.";
     return true;
 }
@@ -1084,6 +1142,9 @@ bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int pa
         if (item) return approachDistance(p, *item);
         return std::max(0.f, separation(p, goal) - (walk ? .38f : 1.45f));
     };
+    // Cache static lattice edges. The first point is the exact actor position,
+    // so its edges are unique to this search.
+    if (links.size() != width * width) links.assign(width * width, {});
     std::vector<int> previous(width * width, -1);
     std::vector<float> cost(width * width, std::numeric_limits<float>::infinity());
     std::vector<bool> closed(width * width);
@@ -1110,14 +1171,26 @@ bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int pa
             destination = current;
             break;
         }
+        unsigned bit = 1;
         for (int step : {-width, 1, width, -1, -width - 1, -width + 1, width - 1, width + 1}) {
+            bit <<= 1;
             const int next = current + step;
             if (next < 0 || next >= width * width || closed[next] ||
                 std::abs(next % width - current % width) > 1)
                 continue;
             const Cell there = point(next);
             const float distance = cost[current] + separation(here, there);
-            if (distance >= cost[next] || !clearWalk(house, here, there)) continue;
+            if (distance >= cost[next]) continue;
+            if (current == first || next == first) {
+                if (!clearWalk(house, here, there)) continue;
+            } else {
+                auto& edge = links[current];
+                if (!(edge.tested & bit)) {
+                    edge.tested |= bit;
+                    if (clearWalk(house, here, there)) edge.clear |= bit;
+                }
+                if (!(edge.clear & bit)) continue;
+            }
             cost[next] = distance;
             previous[next] = current;
             open.emplace(distance + heuristic(there), next);

@@ -281,6 +281,19 @@ class Game {
 
     int size() const;
     bool buy(int worldIndex, int lotIndex);
+    class Preview {
+        friend class Game;
+        Plan plan;
+        House result;
+        Quote estimate;
+        unsigned long long revision;
+
+      public:
+        const Quote& quote() const { return estimate; }
+        const House& layout() const { return result; }
+    };
+    Preview preview(const Plan&) const;
+    bool apply(const Preview&);
     Quote quote(const Plan& plan) const;
     bool build(const Plan& plan);
     Quote relocateQuote(Cell source, Cell destination, int rotation) const;
@@ -326,7 +339,12 @@ class Game {
     int affinity(ResidentId first, ResidentId second) const;
     bool occupied(Cell c) const;
     bool reserved(const Resident& actor, ObjectId id) const;
-    void resetActions();
+    unsigned long long revision = 0;
+    struct Connections {
+        unsigned tested = 0, clear = 0;
+    };
+    std::vector<Connections> links;
+    void reconcile(const House& previous);
     bool schedule(Resident& actor, Command command);
     SimTime backlog = 0;
     double fraction = 0;

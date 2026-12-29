@@ -37,4 +37,13 @@ inline constexpr float deskTop = .74f, tableTop = .75f, worktop = .90f;
 inline constexpr float showerTray = .10f;
 inline constexpr float mattressTop = .53f, mattressLength = 1.90f;
 inline constexpr float sleepingCrownX = -.865f, sleepingBackY = mattressTop + .15f;
+struct Contact {
+    float x, y, z;
+    bool turn;
+};
+constexpr Contact contact(Tool type, bool female) {
+    if (type == Tool::Bed) return {sleepingCrownX + residentHeight(female), sleepingBackY, 0, false};
+    if (type == Tool::Shower) return {0, showerTray, 0, false};
+    return {0, 0, seatFor(type).z, type == Tool::Desk};
+}
 } // namespace toon::metric

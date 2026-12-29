@@ -855,6 +855,8 @@ void snores(Mesh m, V head, float angle, float time) {
 void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& g, const SceneOptions& view,
                      bool custom) {
     Mesh model = atObject(m, item);
+    const auto contact=metric::contact(item.type,g.person.female);
+    const V local{contact.x,contact.y,contact.z};
     float time = view.seconds;
     switch (item.type) {
     case Tool::Chair:
@@ -862,15 +864,14 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
     case Tool::Sofa:
     case Tool::Desk:
         if (!custom)
-            resident(model.local({0, 0, metric::seatFor(item.type).z}, yaw(item.type == Tool::Desk ? pi : 0)),
+            resident(model.local(local, yaw(contact.turn ? pi : 0)),
                      g.person, time, false, item.type);
         break;
     case Tool::Bed: {
         // In bed space the pillow is at -X. Map the resident's local +Z to world up.
         glm::mat3 lying{{0, 0, -1}, {-1, 0, 0}, up};
         if (!custom) {
-            float feet = metric::sleepingCrownX + metric::residentHeight(g.person.female);
-            resident(model.local({feet, metric::sleepingBackY, 0}, lying), g.person, time, false, item.type);
+            resident(model.local(local, lying), g.person, time, false, item.type);
         }
         float breath = .013f * std::sin(time * 2.6f);
         model.surface = Surface::Cloth;
@@ -882,7 +883,7 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         break;
     }
     case Tool::Shower:
-        if (!custom) resident(model.local({0, metric::showerTray, 0}), g.person, time, false, item.type);
+        if (!custom) resident(model.local(local), g.person, time, false, item.type);
         for (int i = 0; i < 14; ++i) {
             float phase = std::fmod(time * .55f + i * .351f, 1.f);
             float azimuth = 2.4f * i + phase;

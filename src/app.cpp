@@ -538,16 +538,16 @@ void App::pick(const Input& in) {
             drag->end = c;
             *drag = gridPlan(*drag, game.size());
             scene.preview = *drag;
-            auto q = game.quote(*drag);
+            auto preview = game.preview(*drag);
+            const auto& q=preview.quote();
             valid = scene.valid = q.valid;
-            House next = game.house;
-            if (q.valid && evaluateFree(game, *drag, next).valid) scene.editedWalls = std::move(next.walls);
+            if(q.valid)scene.editedWalls=preview.layout().walls;
             char label[80]{};
             std::snprintf(label, sizeof(label), "Move %.2f m    ",
                           std::hypot(drag->end.x - drag->start.x, drag->end.z - drag->start.z));
             hint = q.valid ? std::string(label) + cash(q.cost) : q.message;
             if (in.release) {
-                if (game.build(*drag)) {
+                if (game.apply(preview)) {
                     play("build");
                     dirty = true;
                 } else
@@ -610,7 +610,9 @@ void App::pick(const Input& in) {
             }
         }
         if (hint.empty()) {
-            auto q = moveFrom ? game.moveFree(*moveFrom, plan) : game.quote(plan);
+            std::optional<Game::Preview> preview;
+            if(!moveFrom)preview=game.preview(plan);
+            auto q = moveFrom ? game.moveFree(*moveFrom, plan) : preview->quote();
             scene.valid = valid = q.valid;
             scene.preview = plan;
             if (!valid)
@@ -635,7 +637,7 @@ void App::pick(const Input& in) {
                 hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
             }
             if (in.release && drag) {
-                if (moveFrom ? game.moveFree(*moveFrom, plan, true).valid : game.build(plan)) {
+                if (moveFrom ? game.moveFree(*moveFrom, plan, true).valid : game.apply(*preview)) {
                     play("build");
                     dirty = true;
                     moveFrom.reset();
