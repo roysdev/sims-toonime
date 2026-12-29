@@ -48,9 +48,11 @@ Keep construction lines and placement markers in Build. Hovering over open groun
 
 Use the [walk menu](../large_assets/images/screenshots/go-here.png) to check that ordering movement leaves the garden unobstructed.
 
-### 10:07 · Claude Code · Painted PBR materials
+### 10:07 · Claude Code · Painted PBR materials · `568bcae`
 
 The first texture pass made the world look too realistic. The revised [17 material sets](Materials.md) use broad color shapes and soft relief. Keep grain and photographic wear out of the artwork. Each set retains albedo, a tangent normal and packed occlusion, roughness and metalness. Compare the material samples with the missing-texture fallback before replacing a set.
+
+The [blend comparison](../large_assets/authoring/reviews/material-blends.jpg) records the rejected detail levels. The [painted comparison](../large_assets/authoring/reviews/painted-materials.jpg) and [texture sheet](../large_assets/authoring/reviews/toon-samples.jpg) show how broad marks preserve the silhouettes. The game reads the 51 PNGs under [materials](../large_assets/materials).
 
 ### 11:27 · Codex · Resident autonomy
 
