@@ -731,6 +731,42 @@ void gridConstruction() {
     CHECK(g.save(save.path) && g.load(save.path) && g.house.poolAt({11, 4}));
 }
 
+void wallClearance() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    auto snap = [&](Plan p) { return gridPlan(p, g.size(), true); };
+    // A 36 cm deep bookcase clears this wall even though its reserved tile overlaps it.
+    auto shelf = snap({Tool::Bookcase, {4, 4.25}});
+    auto wall = snap({Tool::Wall, {2, 4}, {6, 4}});
+    CHECK(g.build(shelf));
+    auto preview = g.preview(wall);
+    CHECK(preview.quote().valid && preview.quote().cost == 240 && g.apply(preview));
+    CHECK(g.undo() && g.undo());
+    CHECK(g.build(wall) && g.build(shelf)); // Same clearance in either placement order.
+    CHECK(g.undo() && g.undo());
+
+    // Extending a wall alongside a rotated chair should also respect its actual size.
+    CHECK(g.build(snap({Tool::Chair, {4.5, 4}, {}, rotateBy(0, 3)})));
+    CHECK(g.build(snap({Tool::Wall, {4, 2}, {4, 3}})));
+    CHECK(g.build(snap({Tool::Wall, {4, 3}, {4, 6}, 0, 0, true, true})));
+    const int funds = g.funds;
+    auto blocked = g.preview(snap({Tool::Wall, {3, 4}, {6, 4}}));
+    CHECK(!blocked.quote().valid && blocked.quote().message.find("Chair") != std::string::npos);
+    CHECK(!g.apply(blocked) && g.funds == funds && g.house.walls.size() == 1);
+
+    // The starter tree overhangs the front corner of the furnished 12 m lot.
+    Game cottage;
+    CHECK(cottage.buy(0, 0) && cottage.starter(true));
+    CHECK(cottage.build(gridPlan({Tool::Wall, {10, 9}, {12, 9}}, cottage.size())));
+    CHECK(!cottage.build(gridPlan({Tool::Wall, {9, 9}, {11, 11}}, cottage.size())));
+    CHECK(cottage.undo());
+    // A resident in the existing doorway doesn't obstruct a two-metre extension.
+    cottage.current().x = 6.5f;
+    cottage.current().z = 9;
+    auto extension = gridPlan({Tool::Wall, {2, 9}, {12, 9}}, cottage.size());
+    CHECK(cottage.quote(extension).cost == 120 && cottage.build(extension));
+}
+
 void wallJunctions() {
     Game g;
     CHECK(g.buy(0, 0));
@@ -1093,6 +1129,7 @@ int main(int argc, char** argv) {
         furnishedHomes();
         landscaping();
         gridConstruction();
+        wallClearance();
         wallJunctions();
         gridDiagonals();
         metricConstruction();

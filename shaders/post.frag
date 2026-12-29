@@ -30,7 +30,10 @@ void main() {
     float z=distance(world,frame.eye.xyz);
     if (frame.eye.w==0.) {
         vec3 air=sky(ray);
-        rgb=mix(rgb,air,d>=1.?1.:smoothstep(21.,65.,z)*.86);
+        // Keep the lot clear even when the build camera pulls far above it.
+        float fromLotCenter=distance(world.xz,vec2(frame.features.y));
+        float haze=smoothstep(18.,54.,min(z,fromLotCenter))*.8;
+        rgb=mix(rgb,air,d>=1.?1.:haze);
     }
     float edge=0.;
     if (d<1. && texture(hdr,uv).a>.99) {

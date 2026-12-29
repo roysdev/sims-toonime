@@ -89,15 +89,27 @@ int run(const fs::path& exe, const fs::path& smokePath) {
     Session glfw;
     if (!glfwVulkanSupported()) throw std::runtime_error("Install a Vulkan graphics driver to play Daybloom.");
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-    if (!smokePath.empty()) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    const auto mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-    int width = smokePath.empty() && mode ? std::clamp(mode->width - 110, 960, 1536) : 1440;
-    int height = smokePath.empty() && mode ? std::clamp(mode->height - 125, 560, width * 9 / 16) : 810;
+    GLFWmonitor* monitor = nullptr;
+    int width, height;
+    if (smokePath.empty()) {
+        monitor = glfwGetPrimaryMonitor();
+        const auto* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+        if (!mode) throw std::runtime_error("Could not get the primary display mode for fullscreen play.");
+        width = mode->width;
+        height = mode->height;
+        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
+        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
+        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
+        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+    } else {
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        width = 1440;
+        height = 810;
+    }
     std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-        glfwCreateWindow(width, height, "Daybloom", nullptr, nullptr), glfwDestroyWindow);
+        glfwCreateWindow(width, height, "Daybloom", monitor, nullptr), glfwDestroyWindow);
     if (!window) throw std::runtime_error("Window creation failed.");
     auto* w = window.get();
-    glfwSetWindowSizeLimits(w, 960, 560, GLFW_DONT_CARE, GLFW_DONT_CARE);
     Events events(w);
     auto dir = fs::absolute(exe).parent_path();
     auto assets = fs::is_directory(dir / "large_assets") ? dir / "large_assets" : fs::path(DAYBLOOM_ASSETS);

@@ -41,5 +41,6 @@ struct FloorStrip {
     bool includes(Cell point) const;
 };
 std::vector<FloorStrip> enclosedFloors(const House& house);
+Quote checkWallStart(const Game& game, Cell point);
 Quote evaluateFree(const Game& game, const Plan& plan, House& next);
 } // namespace toon

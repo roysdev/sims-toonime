@@ -160,6 +160,24 @@ float distanceTo(Cell point, const Wall& wall) {
     Cell rel = point - wall.at, d = axis(wall);
     return length(rel - d * std::clamp(dot(rel, d), 0.f, wall.length));
 }
+bool cuts(const Object& item, const Wall& wall) {
+    // Trees can overhang a wall. Keep the trunk's half-tile clearance as in the starter cottage.
+    if (item.type == Tool::Tree) return distanceTo(centerOf(item), wall) < .5f - epsilon;
+    // Ignore the extra space reserved between grid items when checking a wall.
+    return intersects(oriented(item), wall.at, wallEnd(wall), epsilon);
+}
+Quote wallClearance(const Game& game, const House& house, const Wall& wall) {
+    for (const auto& obj : house.objects)
+        if (cuts(obj, wall)) return {false, 0, std::string("Wall blocked by ") + label(obj.type) + "."};
+    for (const auto& r : house.regions)
+        if (r.type == Tool::Pool && cuts(bounds(r), wall)) return invalid("Pool in the way.");
+    for (const auto& s : house.surfaces)
+        if (s.type == Tool::Pool && cuts({s.at, s.at + Cell{1, 1}}, wall)) return invalid("Pool in the way.");
+    for (int i = 0; i < game.count(); ++i)
+        if (distanceTo({game.member(i).x, game.member(i).z}, wall) < .12f)
+            return invalid("Move your resident first.");
+    return {true, 0, {}};
+}
 auto closestWall(House& house, Cell point) {
     auto result = house.walls.end();
     float best = .32f;
@@ -671,16 +689,7 @@ Quote moveCorner(const Game& game, const Plan& p, House& h) {
         w.length = length(d);
         w.angle = std::atan2(d.z, d.x);
         w.alongX = true;
-        for (auto& obj : h.objects)
-            if (intersects(oriented(obj, p.onGrid), a, b, epsilon))
-                return invalid("Furniture blocks this wall.");
-        for (auto& r : h.regions)
-            if (r.type == Tool::Pool && cuts(bounds(r), w)) return invalid("Pool in the way.");
-        for (auto& s : h.surfaces)
-            if (s.type == Tool::Pool && cuts({s.at, s.at + Cell{1, 1}}, w)) return invalid("Pool in the way.");
-        for (int i = 0; i < game.count(); ++i)
-            if (distanceTo({game.member(i).x, game.member(i).z}, w) < .12f)
-                return invalid("Move your resident first.");
+        if (auto clearance = wallClearance(game, h, w); !clearance.valid) return clearance;
     }
     if (!changed) return invalid("Choose a wall endpoint.");
     House rebuilt;
@@ -696,6 +705,10 @@ Quote moveCorner(const Game& game, const Plan& p, House& h) {
     return {true, std::max(0, int(std::ceil((after - before) * price(Tool::Wall) - epsilon))), {}};
 }
 } // namespace
+
+Quote checkWallStart(const Game& game, Cell point) {
+    return wallClearance(game, game.house, {point, true, Tool::Wall, 0, 0});
+}
 
 Quote evaluateFree(const Game& game, const Plan& p, House& house) {
     const int n = game.size();
@@ -760,8 +773,8 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
         if (poolOverlap(house, shape)) return invalid("Pool in the way.");
         for (auto& other : house.objects)
             if (overlaps(shape, oriented(other, p.onGrid))) return invalid("That spot is occupied.");
-        for (auto& w : house.walls)
-            if (intersects(shape, w.at, wallEnd(w), epsilon)) return invalid("A wall blocks this item.");
+        for (const auto& w : house.walls)
+            if (cuts(obj, w)) return invalid("A wall blocks this item.");
         if (house.objects.size() >= 2048) return invalid("Furniture limit reached.");
         house.objects.push_back(obj);
         return {true, price(t), {}};
@@ -819,17 +832,12 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
     for (const auto& w : runs) {
         if (!curved && w.length < .1f) return invalid("Drag to draw a wall.");
         if (!validPoint(w.at, n) || !validPoint(wallEnd(w), n)) return invalid("Keep the wall inside the lot.");
-        for (auto& obj : house.objects)
-            if (intersects(oriented(obj, p.onGrid), w.at, wallEnd(w), epsilon))
-                return invalid("Furniture blocks this wall.");
-        for (auto& r : house.regions)
-            if (r.type == Tool::Pool && cuts(bounds(r), w)) return invalid("Pool in the way.");
-        for (auto& s : house.surfaces)
-            if (s.type == Tool::Pool && cuts({s.at, s.at + Cell{1, 1}}, w)) return invalid("Pool in the way.");
-        for (int i = 0; i < game.count(); ++i)
-            if (distanceTo({game.member(i).x, game.member(i).z}, w) < .12f)
-                return invalid("Move your resident first.");
+        // Reusing a shared wall should only check the newly added portions.
+        const auto firstNew = house.walls.size();
         const double added = insertRun(house, w);
+        for (auto i = firstNew; i < house.walls.size(); ++i)
+            if (auto clearance = wallClearance(game, house, house.walls[i]); !clearance.valid)
+                return clearance;
         // Prorate the exact arc length by the uncovered fraction of this chord.
         amount += curved ? price(t) * arcPerSpan * (added / w.length) : added * price(w.type);
     }

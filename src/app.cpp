@@ -283,7 +283,7 @@ void App::camera(const Input& in, float dt) {
         // Flatten the lens into a plan over the last few degrees below straight down.
         const float plan = glm::smoothstep(glm::radians(76.f), pi * .5f, v.pitch);
         const float width = v.height * ui.w / ui.h;
-        // Overhead, stay above the trees and below the distance haze at every zoom level.
+        // Overhead, stay above the trees at every zoom level.
         const float distance = glm::mix(v.height / (2.f * std::tan(glm::radians(23.f))), 20.f, plan);
         const glm::vec3 south{std::sin(v.yaw), 0, std::cos(v.yaw)}, rise{0, 1, 0};
         scene.focus = {size / 2 + v.pan.x, v.aim, size / 2 + v.pan.y};
@@ -601,17 +601,19 @@ void App::pick(const Input& in) {
             plan.end = c;
         }
         plan = gridPlan(plan, game.size(), quarterTiles);
-        if (stretch) {
-            if (!drag && !chainStart) {
-                if (line || tool == Tool::Room) {
-                    hint = line ? "Click or drag a wall" : "Drag a room";
-                    scene.preview = plan;
-                }
-            } else if (line && drag && !chainStart && in.release && plan.start == plan.end) {
-                chainStart = plan.start;
+        if (line && !chainStart && plan.start == plan.end) {
+            // A blocked first click would make every subsequent segment start inside the obstacle.
+            const auto start = checkWallStart(game, plan.start);
+            scene.valid = valid = start.valid;
+            scene.preview = plan;
+            hint = valid ? "Click or drag a wall" : start.message;
+            if (drag && in.release) {
+                if (valid) chainStart = plan.start;
                 drag.reset();
-                return;
             }
+        } else if (tool == Tool::Room && !drag) {
+            hint = "Drag a room";
+            scene.preview = plan;
         }
         if (hint.empty()) {
             std::optional<Game::Preview> preview;
@@ -781,18 +783,9 @@ void App::inGame(const Input& in, float dt) {
                 }
                 toggleMove();
             }
-            if (ctrl && movingItem && (in.key(GLFW_KEY_Z) || in.key(GLFW_KEY_Y))) toggleMove();
             if (in.key(GLFW_KEY_COMMA)) rotateTool(-3);
             if (in.key(GLFW_KEY_PERIOD)) rotateTool(3);
             if (in.key(GLFW_KEY_R)) rotateTool(in.shift ? 3 : 6);
-            if (ctrl && in.key(GLFW_KEY_Z) && game.canUndo()) {
-                dirty |= game.undo();
-                say(game.current().message);
-            }
-            if (ctrl && in.key(GLFW_KEY_Y) && game.canRedo()) {
-                dirty |= game.redo();
-                say(game.current().message);
-            }
         } else {
             if (in.key(GLFW_KEY_F4)) {
                 showDecisions = !showDecisions;

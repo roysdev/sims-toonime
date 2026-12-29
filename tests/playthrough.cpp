@@ -257,9 +257,24 @@ void App::smoke(const fs::path& directory) {
     worldClick({5.25f, 0, 4.96f});
     require(game.house.objects.size() == 1 && centerOf(game.house.objects[0]) == Cell{5.5, 5});
     capture("grid");
+    chooseTool(Tool::Wall);
+    worldClick({5, 0, 5}); // A click inside the sofa must not trap the next wall there.
+    require(!scene.valid && !chainStart && !drag);
+    worldClick({4, 0, 4}, true, false);
+    worldClick({4, 0, 6}, false, true);
+    require(game.house.walls.size() == 8 && game.house.walls.back().at == Cell{4, 4});
+    require(game.undo());
     Input undo;
     undo.ctrl = true;
     undo.keys[GLFW_KEY_Z] = true;
+    frame(w, h, undo, 0); // Remove the sofa, start a chain, then restore the sofa under it.
+    worldClick({5, 0, 5});
+    require(chainStart == Cell{5, 5});
+    Input redo;
+    redo.ctrl = true;
+    redo.keys[GLFW_KEY_Y] = true;
+    frame(w, h, redo, 0);
+    require(!chainStart && game.house.objects.size() == 1);
     for (int i = 0; i < 3; i++)
         frame(w, h, undo, 0);
     require(game.funds == 17240);
@@ -788,6 +803,11 @@ void App::smoke(const fs::path& directory) {
     }
     perf << "Four resident meshes, skinning and faces on CPU " << (glfwGetTime() - startActors) * 1000 / 120
          << " ms mean\n";
+    // At maximum build zoom-out on the 20 m lot, the camera is over 60 m from the house.
+    key(GLFW_KEY_F3);
+    zoom = .55f;
+    capture("build-zoomed-out");
+    key(GLFW_KEY_F1);
     ResidentModels missing;
     missing.load(renderer, directory / "missing-assets");
     require(!missing.available(true) && !missing.available(false));

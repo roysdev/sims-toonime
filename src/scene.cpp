@@ -1881,6 +1881,7 @@ void drawAnimeHead(std::vector<Vertex>& vertices, const Character& p, glm::vec3 
 Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::mat4& matrix) {
     Lighting light;
     light.features.x = view.shadows ? 1.f : 0.f;
+    light.features.y = game.size() * .5f;
     light.inverseViewProjection = glm::inverse(matrix);
     const bool studio = view.creator || game.size() <= 0;
     const float hour = studio ? 10.f : view.previewHour >= 0 ? view.previewHour : float(game.minute) / 60.f;

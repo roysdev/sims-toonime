@@ -65,7 +65,7 @@ struct Lighting {
     std::array<Material, size_t(Surface::Count)> materials{};
     std::array<glm::vec4,5> actors{};
     glm::vec4 focus{};
-    glm::vec4 features{1,0,0,0}; // X enables directional shadows.
+    glm::vec4 features{1,0,0,0}; // X enables directional shadows, Y is the lot's half-width in metres.
     std::array<ResidentColors, 5> residents{};
 };
 

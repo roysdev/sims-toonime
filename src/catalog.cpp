@@ -173,8 +173,13 @@ void App::buildBar(const Input& in) {
         dirty |= redo ? game.redo() : game.undo();
         say(game.current().message);
     };
-    if (toolButton(0, Icon::Undo, "Undo   Ctrl+Z", false, game.canUndo())) history(false);
-    if (toolButton(1, Icon::Redo, "Redo   Ctrl+Y", false, game.canRedo())) history(true);
+    const bool shortcut = ui.enabled && !searching && in.ctrl;
+    if (toolButton(0, Icon::Undo, "Undo   Ctrl+Z", false, game.canUndo()) ||
+        (shortcut && in.key(GLFW_KEY_Z) && game.canUndo()))
+        history(false);
+    if (toolButton(1, Icon::Redo, "Redo   Ctrl+Y", false, game.canRedo()) ||
+        (shortcut && in.key(GLFW_KEY_Y) && game.canRedo()))
+        history(true);
     if (toolButton(2, Icon::Hand, "Move furniture or a wall joint   H", movingItem)) {
         cloneMode = false;
         toggleMove();
