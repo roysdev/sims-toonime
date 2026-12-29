@@ -78,7 +78,7 @@ target_compile_definitions(Daybloom PRIVATE
 install(TARGETS Daybloom RUNTIME DESTINATION .)
 install(FILES ${shaders} DESTINATION shaders)
 install(DIRECTORY large_assets DESTINATION .
-    PATTERN "*.dat" EXCLUDE PATTERN "screenshots" EXCLUDE
+    PATTERN "*.dat" EXCLUDE PATTERN "screenshots" EXCLUDE PATTERN "authoring" EXCLUDE
     PATTERN "blossom.glb" EXCLUDE PATTERN "sprout.glb" EXCLUDE
     PATTERN "home-materials.png" EXCLUDE)
 install(FILES "${glfw_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME glfw.md)

@@ -16,6 +16,10 @@ The [launch configuration](../.vscode/launch.json) runs the [CMake tasks](../.vs
 
 The pre-launch task builds the game target. Build `household_tests` and `scale_tests` separately before running CTest. Once the game has focus, **F5** switches the furniture placement step.
 
+### 03:54 · Codex · Perspective, lighting and character design · `a07a79d` through `629063b`
+
+[Phases 7–14](VisualOverhaul.md) introduced the perspective camera, painted furniture, swaying foliage and rigged residents. Use the [home material study](../large_assets/images/home-materials.png) for color and shape. The [Flor](../large_assets/concepts/florRef.png) and [Elio](../large_assets/concepts/elioRef.png) studies guide silhouette and wardrobe. Use [the fitted models](Characters.md#rebuilding-the-models) for pose and scale.
+
 ### 05:51 · Codex · Restore Flor and Elio’s faces
 
 The original skinned heads and hair now remain attached in Create, portraits and Live. Jaw and hair changes deform the existing mesh. The [resident guide](Characters.md) explains the shared color masks, fallback models and limits of painted eyes and mouths. Compare a custom resident in all three views after changing hair color.

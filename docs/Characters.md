@@ -12,7 +12,7 @@ The face control reshapes the jaw. The first hair option keeps the original silh
 
 ## Reference files
 
-[Sushi Game Engine's art record](../../sushi-game-engine/Projects/ContainmentZero/source/art/tripo/ART.md) identifies the four guides. The local copies matched its SHA-256 values. Use them for joint positions and silhouette only. The game ships without the images, reference mannequin geometry or reference materials.
+Sushi Game Engine's art record at `Projects/ContainmentZero/source/art/tripo/ART.md` identifies the four guides. The local copies matched its SHA-256 values. Use them for joint positions and silhouette only. The game ships without the images, reference mannequin geometry or reference materials.
 
 | Local guide | SHA-256 |
 | --- | --- |
@@ -25,12 +25,16 @@ The profile uses the parent-first joint names and axes of the local UE5 mannequi
 
 ## Rebuilding the models
 
-The reference file here is `../sushi-game-engine/build-payne-fab/cast/authoring/assets/large_assets/authoring/SKM_Manny.glb`. Provide your own compatible reference on another machine. The fitting tool requires Python with NumPy and SciPy. Use the walking GLB from the Meshy UE5 mannequin rig export. The unposed source uses a T-pose during rigging. The fitted GLB stores an A-pose with Y up and +Z forward in metres.
+The [Flor](../large_assets/concepts/florRef.png) and [Elio](../large_assets/concepts/elioRef.png) studies record the original silhouettes and colors. The source checkout keeps both Meshy walking exports in `large_assets/authoring/models`. The installer skips these inputs. Only the fitted GLBs in `large_assets/models` drive the game.
+
+The fitting tool requires Python with NumPy and SciPy and a compatible mannequin reference. The local path below points to a separate checkout. The fitter transfers the walk to an A-pose rig with Y up and +Z forward in metres. Build into a scratch folder first and compare the hashes before replacing the game files.
 
 ```powershell
 $reference = "../sushi-game-engine/build-payne-fab/cast/authoring/assets/large_assets/authoring/SKM_Manny.glb"
-python tools/fit_mannequin.py build/florUEWalk.glb $reference large_assets/models/flor-meshy.glb --quinn
-python tools/fit_mannequin.py build/elioUEWalk.glb $reference large_assets/models/elio-meshy.glb
+New-Item -ItemType Directory -Force build/fit | Out-Null
+python tools/fit_mannequin.py large_assets/authoring/models/florUEWalk.glb $reference build/fit/flor-meshy.glb --quinn
+python tools/fit_mannequin.py large_assets/authoring/models/elioUEWalk.glb $reference build/fit/elio-meshy.glb
+Get-FileHash build/fit/*-meshy.glb,large_assets/models/*-meshy.glb
 ```
 
 To replace the walk, append `--walk path/to/walk.glb`. Export a skinned, in-place GLB with the same local bone axes and names, parent-first joints, linear keys and the intended walk as its first clip. The fitter checks hierarchy, matches joints by name, preserves the fitted bone lengths and scales pelvis motion. The runtime does not read native Unreal packages, FBX files, animation blueprints or arbitrary skeletons. Keep the packed color atlas with the character. The in-game wardrobe tints fabric panels, so the styles share one garment silhouette per body.
