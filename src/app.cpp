@@ -790,6 +790,7 @@ void App::inGame(const Input& in, float dt) {
                 say(game.current().message);
             }
         } else {
+            if(in.key(GLFW_KEY_F4))showDecisions=!showDecisions;
             if (in.key(GLFW_KEY_TAB)) selectResident((game.selected() + 1) % game.count());
             if (in.key(GLFW_KEY_SPACE)) game.speed = game.speed ? 0 : 1;
             for (int i = 0; i < 4; ++i)

@@ -50,6 +50,56 @@ void identity() {
     REQUIRE(g.save(save.path) && g.load(save.path));
     REQUIRE(g.member(kai).working() && g.member(kai).person.name == "Kai" && g.indexOf(removed) < 0);
 }
+void preferences() {
+    Game g;
+    REQUIRE(g.addResident({"Lee"}) && g.addResident({"Kai"}) && g.buy(0, 0) && g.select(0));
+    g.current().social = 5;
+    auto control = g;
+    g.current().memories.push_back({{1}, g.member(2).id, g.now()});
+    g.tick(.1);
+    control.tick(.1);
+    REQUIRE(g.current().decision.find("Kai") != std::string::npos);
+    REQUIRE(control.current().decision.find("Lee") != std::string::npos);
+    Game chef;
+    REQUIRE(chef.buy(0, 0) && chef.build({Tool::Counter, {5, 10}}) && chef.build({Tool::Fridge, {7, 10}}));
+    chef.current().cookingGoal = true;
+    auto hungry = chef;
+    hungry.current().hunger = 5;
+    hungry.tick(.1);
+    REQUIRE(hungry.current().offer() == Offer::Standard);
+    chef.tick(.1);
+    REQUIRE(chef.current().offer() == Offer::Cook);
+}
+void dinnerForTwo() {
+    Game g = pairHome();
+    REQUIRE(g.build({Tool::Counter, {5, 10}}) && g.build({Tool::Chair, {6, 9}}) &&
+            g.build({Tool::Chair, {7, 9}}));
+    REQUIRE(g.build({Tool::Table, {6, 8}}));
+    int before = g.funds;
+    REQUIRE(g.enqueue(g.selectedId(), {5, 10}, Offer::Cook) && g.funds == before - 20);
+    g.tick(8);
+    TempSave save;
+    REQUIRE(g.save(save.path) && g.load(save.path));
+    g.advanceTo(g.now() + 1000000);
+    REQUIRE(g.current().cookingXP == 1 && g.meal.servings == 2 && g.funds == before - 20);
+    REQUIRE(g.enqueue(g.member(0).id, {6, 9}, Offer::Dine));
+    REQUIRE(g.enqueue(g.member(1).id, {7, 9}, Offer::Dine));
+    REQUIRE(!g.meal.servings && g.atDinner(g.selectedId()));
+    g.tick(1);
+    REQUIRE(g.save(save.path) && g.load(save.path));
+    auto interrupted = g;
+    REQUIRE(interrupted.hire(1) && interrupted.work());
+    interrupted.tick(6);
+    REQUIRE(interrupted.friendship(1) == 0 && interrupted.current().memories.empty() &&
+            !interrupted.member(1).busy() && interrupted.member(1).hunger > 99);
+    g.tick(6);
+    REQUIRE(g.friendship(1) == 12 && g.member(1).memories.size() == 1 && g.current().happyUntil > g.now());
+    REQUIRE(g.save(save.path) && g.load(save.path));
+    g.tick(41);
+    REQUIRE(g.current().happyUntil < g.now() && g.current().memories.size() == 1 && g.friendship(1) == 12);
+    REQUIRE(g.enqueue(g.selectedId(), {5, 10}, Offer::Special) && g.cancelCurrent());
+    REQUIRE(!g.meal.servings && g.current().cookingXP == 1);
+}
 void morning() {
     Game g;
     REQUIRE(g.addResident({"A"}) && g.addResident({"B"}) && g.addResident({"C"}));
@@ -272,6 +322,8 @@ void benchmark() {
 void simulationScenarios(bool measure) {
     fixtures();
     identity();
+    preferences();
+    dinnerForTwo();
     morning();
     edits();
     reservations();

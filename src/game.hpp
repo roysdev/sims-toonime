@@ -99,7 +99,7 @@ struct ActionId {
     unsigned long long value = 0;
     bool operator==(const ActionId&) const = default;
 };
-enum class Offer { Standard, Nap };
+enum class Offer { Standard, Nap, Cook, Special, Dine };
 struct Interaction {
     const char* title;
     const char* activity;
@@ -179,7 +179,29 @@ struct Event {
     bool automatic = false;
     ActionId action;
 };
+struct Memory {
+    ActionId event;
+    ResidentId friendId;
+    SimTime when;
+};
+struct Meal {
+    ActionId batch;
+    int servings = 0;
+    bool special = false;
+};
+struct Dinner {
+    ActionId id;
+    ResidentId first, second;
+    SimTime end = 0;
+};
 struct Resident {
+    int cookingXP = 0;
+    bool cookingGoal = false;
+    SimTime happyUntil = 0;
+    std::deque<Memory> memories;
+    std::string decision, alternative, rejected;
+    ObjectId table;
+    ActionId served, talked;
     ResidentId id;
     ObjectId objectId() const { return object; }
     ActionId actionId() const { return action; }
@@ -247,6 +269,9 @@ class Game {
   public:
     Game();
     SimulationStats stats;
+    Meal meal;
+    bool atDinner(ResidentId id) const;
+    bool canServe(const Resident&, const Object&, Offer) const;
     Resident& current() { return member(selected()); }
     const Resident& current() const { return member(selected()); }
     ResidentId selectedId() const { return focus; }
@@ -350,6 +375,12 @@ class Game {
     double fraction = 0;
     bool listening(const Resident&) const;
     void dispatch();
+    Dinner dinner;
+    ObjectId tableAt(const Object&) const;
+    bool tablePartners(const Resident&, const Resident&) const;
+    bool beginMealAction(Resident&, const Object&);
+    void completeMealAction(Resident&);
+    void updateDinner();
     Quote evaluate(const Plan& plan, House& next) const;
     Quote place(Object item, House& next) const;
     Quote evaluateMove(Cell source, Cell destination, int rotation, House& next) const;

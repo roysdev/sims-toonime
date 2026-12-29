@@ -17,7 +17,7 @@ void App::actionMenu(const Input& in) {
     const auto target = *contextTarget;
     const auto* item = game.house.objectAt(target);
     scene.hover = target;
-    const float x = actionCenter.x, y = actionCenter.y;
+    const float x = actionCenter.x, y = std::max(153.f, actionCenter.y);
     const bool busy = game.current().willQueue();
     auto option = [&](float dx, float dy, float width, const std::string& title, Style style = Style::Plain,
                       bool active = true) {
@@ -34,9 +34,28 @@ void App::actionMenu(const Input& in) {
         say(game.current().message);
     }
     if (item && item->type == Tool::Bed &&
-        option(141, -62, 106, interaction(item->type, Offer::Nap).title, Style::Filled)) {
+        option(0, -124, 152, interaction(item->type, Offer::Nap).title, Style::Filled)) {
         if (game.enqueue(game.selectedId(), target, Offer::Nap)) dirty = true;
         say(game.current().message);
+    }
+    if (item && (item->type == Tool::Counter || item->type == Tool::Chair)) {
+        auto offer = item->type == Tool::Chair  ? Offer::Dine
+                     : game.current().cookingXP ? Offer::Special
+                                                : Offer::Cook;
+        std::string extra = interaction(item->type, offer).title;
+        if (offer != Offer::Dine)
+            extra += "   $20";
+        else
+            extra += "   (" + to_string(game.meal.servings) + ")";
+        if (option(0, -124, 222, extra, Style::Filled)) {
+            if (game.enqueue(game.selectedId(), target, offer))
+                dirty = true;
+            else
+                game.current().message = offer == Offer::Dine
+                                             ? "Place a chair beside a table and cook dinner first."
+                                             : "Need $20, a free counter and an empty serving dish.";
+            say(game.current().message);
+        }
     }
     if (option(-123, 0, 142, "Focus view", Style::Plain)) focusPoint(target);
     if (option(123, 0, 142, item ? "Move item" : "Build here", Style::Plain)) {
@@ -62,6 +81,28 @@ void App::actionMenu(const Input& in) {
 }
 void App::liveBar(const Input& in) {
     float x = ui.w / 2 - 563, y = ui.h - 143;
+    if (showDecisions) {
+        auto& r = game.current();
+        float dx = ui.w - 436, dy = 110;
+        ui.panel({dx, dy, 410, 226}, 16);
+        auto row = [&](int line, std::string text) {
+            ui.text(text, dx + 16, dy + 22 + line * 26, 16, ink, Font::Body, 0, 380);
+        };
+        row(0, r.person.name + "   /   Decisions   F4");
+        row(1, "Choice   " + r.decision);
+        row(2, "Alternative   " + r.alternative);
+        row(3, "Unavailable   " + r.rejected);
+        row(4, "Hunger " + to_string(int(r.hunger)) + "   Energy " + to_string(int(r.energy)) + "   Social " +
+                   to_string(int(r.social)));
+        row(5, "Cooking " + to_string(r.cookingXP) + "   Memories " + to_string(r.memories.size()) +
+                   (game.now() < r.happyUntil ? "   Happy" : ""));
+        if (ui.button({dx + 14, dy + 169, 382, 42},
+                      r.cookingGoal ? "Goal   Cook dinner" : "Set goal   Cook dinner",
+                      r.cookingGoal ? Style::Filled : Style::Plain)) {
+            r.cookingGoal = !r.cookingGoal;
+            dirty = true;
+        }
+    }
     ui.panel({x, y, 1126, 126}, 23);
     portrait(game.current().person, x + 49, y + 49, 31);
     const Rect active{x + 15, y + 15, 68, 68};
@@ -71,7 +112,7 @@ void App::liveBar(const Input& in) {
     ui.text(std::array{"Creative", "Social", "Active"}[game.current().person.trait], x + 93, y + 63, 18, jade,
             Font::Body);
     ui.text(
-        game.current().actionName() +
+        (game.atDinner(game.selectedId()) ? std::string("Eating and chatting") : game.current().actionName()) +
             (game.current().busy() ? "   " + to_string(int(std::ceil(game.current().actionLeft()))) + "m" : ""),
         x + 22, y + 100, 19, muted, Font::Bold, 0, 202);
     auto meter = [&](float xx, float yy, const char* name, float amount) {

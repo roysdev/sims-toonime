@@ -82,7 +82,9 @@ void Game::advanceTo(SimTime target) {
     SimTime time = now();
     while (time < target) {
         dispatch();
+        updateDinner();
         auto step = std::min(target - time, dayLength - time % dayLength);
+        if (dinner.id.value) step = std::min(step, dinner.end - time);
         for (int i = 0; i < count(); ++i) {
             auto& r = member(i);
             if (r.moving() && !r.segmentLeft) {
@@ -128,6 +130,7 @@ void Game::advanceTo(SimTime target) {
         time += step;
         day = int(time / dayLength) + 1;
         minute = minutes(time % dayLength);
+        updateDinner();
         for (int i = 0; i < count(); ++i) {
             auto& r = member(i);
             const bool automatic = r.automatic;
@@ -150,6 +153,7 @@ void Game::advanceTo(SimTime target) {
                 arrive(r);
                 if (!r.busy()) events.push_back({time, r.id, Outcome::Arrived, r.message, automatic, action});
             }
+        updateDinner();
     }
 }
 } // namespace toon

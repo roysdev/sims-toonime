@@ -52,6 +52,7 @@ class App {
     std::optional<Cell> chainStart, contextTarget;
     Point actionCenter{}, pickupPoint{};
     bool pickingUp = false;
+    bool showDecisions=false;
     ResidentId followResident;
     int grassBlades = 4;
     bool shadows = true;

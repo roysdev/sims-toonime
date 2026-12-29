@@ -54,7 +54,7 @@ bool Game::save(const std::filesystem::path& path) {
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 11\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 12\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -110,6 +110,16 @@ bool Game::save(const std::filesystem::path& path) {
         for (auto& cmd : r.queue)
             out << cmd.object.value << ' ' << int(cmd.intent) << ' ' << cmd.ground << '\n';
     }
+    out << meal.batch.value << ' ' << meal.servings << ' ' << meal.special << '\n'
+        << dinner.id.value << ' ' << dinner.first.value << ' ' << dinner.second.value << ' ' << dinner.end
+        << '\n';
+    for (int i = 0; i < count(); ++i) {
+        const auto& r = member(i);
+        out << r.cookingXP << ' ' << r.cookingGoal << ' ' << r.happyUntil << ' ' << r.served.value << ' '
+            << r.talked.value << ' ' << r.table.value << ' ' << r.memories.size() << '\n';
+        for (auto& m : r.memories)
+            out << m.event.value << ' ' << m.friendId.value << ' ' << m.when << '\n';
+    }
     out << "END\n";
     out.close();
     if (out) std::filesystem::rename(temporary, path, ec);
@@ -130,7 +140,7 @@ bool Game::load(const std::filesystem::path& path) {
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 11) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 12) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.current().person.name) >> g.current().person.female >>
               g.current().person.skin >> g.current().person.hair >> g.current().person.outfit))
@@ -287,7 +297,7 @@ bool Game::load(const std::filesystem::path& path) {
         auto& r = g.member(i);
         if (version >= 11) {
             int offer;
-            if (!(in >> r.action.value >> r.object.value >> offer) || offer < 0 || offer > int(Offer::Nap))
+            if (!(in >> r.action.value >> r.object.value >> offer) || offer < 0 || offer > int(Offer::Dine))
                 return false;
             r.intent = Offer(offer);
             if (r.intent != Offer::Standard && !interaction(r.pending, r.intent).minutes) return false;
@@ -305,7 +315,7 @@ bool Game::load(const std::filesystem::path& path) {
                 }
             } else {
                 int offer;
-                if (!(in >> cmd.object.value >> offer >> cmd.ground) || offer < 0 || offer > int(Offer::Nap))
+                if (!(in >> cmd.object.value >> offer >> cmd.ground) || offer < 0 || offer > int(Offer::Dine))
                     return false;
                 cmd.intent = Offer(offer);
                 const auto* item = g.house.find(cmd.object);
@@ -315,6 +325,39 @@ bool Game::load(const std::filesystem::path& path) {
                     return false;
             }
         }
+    }
+    if (version >= 12) {
+        auto& m = g.meal;
+        auto& d = g.dinner;
+        if (!(in >> m.batch.value >> m.servings >> m.special >> d.id.value >> d.first.value >> d.second.value >>
+              d.end) ||
+            m.servings < 0 || m.servings > 2 || (m.servings && !m.batch.value) ||
+            m.batch.value >= g.nextAction || d.id.value >= g.nextAction)
+            return false;
+        int claims = 0;
+        for (int i = 0; i < g.count(); ++i) {
+            auto& r = g.member(i);
+            if (!(in >> r.cookingXP >> r.cookingGoal >> r.happyUntil >> r.served.value >> r.talked.value >>
+                  r.table.value) ||
+                r.cookingXP < 0 || r.cookingXP > 10000000 || !readCount(r.memories, 8))
+                return false;
+            for (auto& memory : r.memories)
+                if (!(in >> memory.event.value >> memory.friendId.value >> memory.when) || memory.when < 0 ||
+                    memory.event.value >= g.nextAction)
+                    return false;
+            if (r.intent == Offer::Dine && r.moving()) ++claims;
+            if (r.intent == Offer::Dine && r.busy()) {
+                const auto* item = g.house.find(r.object);
+                if (!item || !r.table || g.tableAt(*item) != r.table || !r.served.value) return false;
+            } else if (r.table || r.served.value)
+                return false;
+        }
+        if (claims > m.servings) return false;
+        if (!g.valid()) return false;
+        if (d.id.value &&
+            (g.indexOf(d.first) < 0 || g.indexOf(d.second) < 0 || d.first == d.second || d.end <= g.now() ||
+             d.end > g.now() + 8000000 || !g.tablePartners(g.member(d.first), g.member(d.second))))
+            return false;
     }
     if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;
     *this = std::move(g);

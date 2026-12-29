@@ -302,6 +302,9 @@ const char* actionTitle(Tool item) {
     }
 }
 Interaction interaction(Tool type, Offer offer) {
+    if (type == Tool::Counter && offer == Offer::Cook) return {"Cook for two", "Cooking", 25};
+    if (type == Tool::Counter && offer == Offer::Special) return {"Garden stew", "Making stew", 20};
+    if (type == Tool::Chair && offer == Offer::Dine) return {"Eat dinner", "Eating", 20};
     if (offer == Offer::Nap && type == Tool::Bed) return {"Nap", "Napping", 30};
     if (!isFurniture(type) || offer != Offer::Standard) return {"Go here", "Walking", 0};
     const auto& entry = catalog[int(type)];
@@ -512,6 +515,7 @@ void Game::reconcile(const House& old) {
             }
         }
         if (ok && target) ok = house.metric ? inReach(house, from, *target) : adjacentTo(house, from, *target);
+        if (ok && r.intent == Offer::Dine && r.busy()) ok = target && tableAt(*target) == r.table;
         if (ok && r.partner && r.busy()) ok = canTalk(house, r, member(r.partner));
         if (ok) continue;
         if (r.moving() && (!r.object || target)) {
@@ -523,6 +527,7 @@ void Game::reconcile(const House& old) {
         r.interrupt();
         r.message = "The home changed. Action interrupted.";
     }
+    updateDinner();
 }
 int Game::size() const {
     return validLot(world, lot) ? worlds[world].lots[lot].size : 0;
@@ -918,7 +923,10 @@ std::string Game::queueLabel(const Resident& actor, int i) const {
     const auto& cmd = actor.queue[i];
     if (cmd.partner)
         return std::string(cmd.joke ? "Joke with " : "Chat with ") + member(cmd.partner).person.name;
-    if (cmd.intent == Offer::Nap) return "Nap";
+    if (cmd.intent != Offer::Standard) {
+        auto* item = house.find(cmd.object);
+        return item ? interaction(item->type, cmd.intent).title : "Unavailable";
+    }
     const auto* object = house.find(cmd.object);
     return object ? label(object->type) : "Walk here";
 }
@@ -941,6 +949,7 @@ bool Game::cancelCurrent(ResidentId source) {
     }
     if (!actor.moving() && !actor.busy()) return false;
     actor.interrupt();
+    updateDinner();
     actor.message = "Action cancelled.";
     return true;
 }
@@ -1024,6 +1033,8 @@ void Resident::setAutonomy(Autonomy next) {
 
 void Resident::interrupt() {
     if (moving() || busy()) autonomyDelay = 15;
+    served = {};
+    table = {};
     object = {};
     action = {};
     intent = Offer::Standard;
@@ -1067,7 +1078,9 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
         cmd.object ? house.find(cmd.object) : (!cmd.partner && !cmd.ground ? house.objectAt(cmd.at) : nullptr);
     if (cmd.object && !item) return false;
     if (item) {
-        if (reserved(actor, item->id) || !interaction(item->type, cmd.intent).minutes) return false;
+        if (!canServe(actor, *item, cmd.intent) || reserved(actor, item->id) ||
+            !interaction(item->type, cmd.intent).minutes)
+            return false;
         cmd.at = house.metric ? centerOf(*item) : item->at;
     }
     if (cmd.ground && house.objectAt(cmd.at)) return false;
@@ -1105,6 +1118,7 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
         actor.message = "Walking...";
     }
     if (!actor.moving()) arrive(actor);
+    updateDinner();
     return true;
 }
 
@@ -1262,11 +1276,15 @@ bool Game::navigateGrid(Resident& actor, Cell goal, const Object* object) {
 }
 
 bool Game::chooseActivity(Resident& actor) {
+    actor.decision = "Idle";
+    actor.alternative.clear();
+    actor.rejected.clear();
     // Comfortable residents occasionally look for company or a hobby between walks.
     const bool leisure = actor.mode == Autonomy::Intelligent && actor.randomUnit() < .35f;
     const float play = urgency(actor.fun, leisure ? 80.f : 70.f);
     const float company = urgency(actor.social, leisure ? 80.f : 70.f);
-    if (!play && !company && std::min({actor.hunger, actor.energy, actor.hygiene, actor.bladder}) >= 70)
+    if (!actor.cookingGoal && !play && !company &&
+        std::min({actor.hunger, actor.energy, actor.hygiene, actor.bladder}) >= 70)
         return false;
 
     struct Choice {
@@ -1276,6 +1294,18 @@ bool Game::chooseActivity(Resident& actor) {
     std::vector<Choice> choices;
     const Cell here{actor.x, actor.z};
     for (const auto& item : house.objects) {
+        const float distance = separation(here, centerOf(item));
+        if (reserved(actor, item.id)) {
+            actor.rejected = std::string(label(item.type)) + " in use";
+            continue;
+        }
+        if (item.type == Tool::Chair && actor.hunger < 70 && canServe(actor, item, Offer::Dine))
+            choices.push_back(
+                {{item.at, {}, false, Offer::Dine, item.id}, urgency(actor.hunger) * 160 / (1 + distance)});
+        if (item.type == Tool::Counter && actor.cookingGoal && actor.hunger >= 35 &&
+            canServe(actor, item, Offer::Cook))
+            choices.push_back({{item.at, {}, false, actor.cookingXP ? Offer::Special : Offer::Cook, item.id},
+                               30 / (1 + distance)});
         const float gain = benefit(actor, item.type, play, company);
         if (gain <= 0 || reserved(actor, item.id)) continue;
         const Cell center = centerOf(item);
@@ -1295,7 +1325,13 @@ bool Game::chooseActivity(Resident& actor) {
             const bool joke = play > company || (play && actor.randomUnit() < .5f);
             const float gain = company * 45 + (joke ? play * 30 : 0);
             const float affinity =
-                (actor.person.trait == 1 ? 1.5f : 1.f) + this->affinity(actor.id, member(i).id) * .0025f;
+                (actor.hunger < 35 ? 0.f : 1.f) *
+                ((actor.person.trait == 1 ? 1.5f : 1.f) + this->affinity(actor.id, member(i).id) * .0025f +
+                 (!actor.memories.empty() && actor.memories.back().friendId == other.id &&
+                          now() - actor.memories.back().when < 1440000000LL
+                      ? .65f
+                      : 0.f));
+            if (!affinity) continue;
             choices.push_back(
                 {{{}, member(i).id, joke}, gain * affinity / (1 + separation(here, {other.x, other.z}))});
         }
@@ -1305,11 +1341,24 @@ bool Game::chooseActivity(Resident& actor) {
     stats.candidates += choices.size();
     std::stable_sort(choices.begin(), choices.end(),
                      [](const auto& a, const auto& b) { return a.score > b.score; });
-    for (size_t i = 0; i < choices.size() && i < 8; ++i)
-        if (navigate(actor, choices[i].command, true))
+    auto explain = [&](const Choice& choice) {
+        const auto& c = choice.command;
+        auto* item = house.find(c.object);
+        auto title = item ? std::string(interaction(item->type, c.intent).title)
+                          : "Chat with " + member(c.partner).person.name;
+        Cell dest = item ? centerOf(*item) : Cell{member(c.partner).x, member(c.partner).z};
+        return title + "   score " + std::to_string(int(choice.score * 10) / 10.).substr(0, 4) + "   " +
+               std::to_string(int(separation(here, dest))) + "m";
+    };
+    for (size_t i = 0; i < choices.size() && i < 8; ++i) {
+        if (navigate(actor, choices[i].command, true)) {
+            actor.decision = explain(choices[i]);
+            if (i + 1 < choices.size()) actor.alternative = explain(choices[i + 1]);
             return true;
-        else
-            ++stats.retries;
+        }
+        actor.rejected = explain(choices[i]) + " blocked";
+        ++stats.retries;
+    }
     return false;
 }
 
@@ -1378,13 +1427,20 @@ void Game::arrive(Resident& actor) {
     actor.yaw = static_cast<float>(
         std::atan2(actor.target.x + span.x * 0.5 - actor.x, actor.target.z + span.z * 0.5 - actor.z));
     const auto definition = interaction(actor.pending, actor.intent);
+    if (!beginMealAction(actor, *item)) {
+        actor.interrupt();
+        actor.message = "Meal unavailable.";
+        return;
+    }
     actor.useLeft = definition.minutes;
     actor.message = std::string(definition.activity) + "...";
 }
 
 void Game::finishUse(Resident& actor) {
     auto e = effect(actor, actor.pending, actor.intent);
-    if (e.first) {
+    if (actor.intent == Offer::Cook || actor.intent == Offer::Special || actor.intent == Offer::Dine)
+        completeMealAction(actor);
+    else if (e.first) {
         actor.*e.first = std::min(100., actor.*e.first + e.gain);
         if (e.second) actor.*e.second = std::min(100., actor.*e.second + e.extra);
         actor.message = e.message;
@@ -1455,6 +1511,7 @@ bool Game::work(ResidentId source) {
     actor.queue.clear();
     releasePartner(actor.id);
     actor.action = {nextAction++};
+    updateDinner();
     actor.lastShift = day;
     actor.workLeft = careers[actor.career].hours * 60;
     actor.message = "At work. Speed up time to finish sooner.";
