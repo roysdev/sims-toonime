@@ -41,7 +41,7 @@ void main() {
     }
     if(surface==GRASS && camera.overlay==0u) {
         float seed=-textureSlot;
-        float fade=1.-smoothstep(7.+seed*18.,15.+seed*18.,dist);
+        float fade=1.-smoothstep(6.+seed*5.,10.+seed*6.,dist);
         vec2 axis=vec2(cos(seed*37.),sin(seed*37.));
         vec2 bend=vec2(.82,.34)*(.33+gust(position.xz))+axis*.24;
         for(int i=0;i<4;i++) {
@@ -49,7 +49,7 @@ void main() {
             if(frame.actors[i].w>0.) bend+=delta/max(.03,length(delta))*
                 (1.-smoothstep(.08,frame.actors[i].w,length(delta)));
         }
-        world.xz+=axis*uv.x*.021*(1.+smoothstep(6.,17.,dist))*fade;
+        world.xz+=axis*uv.x*.034*(1.+.6*smoothstep(6.,17.,dist))*fade;
         world+=vec3(bend.x,1.-min(.48,dot(bend,bend)*.22),bend.y)*uv.y*normal.x*fade;
     }
     gl_Position = camera.transform * vec4(world,1.);

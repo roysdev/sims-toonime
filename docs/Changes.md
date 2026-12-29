@@ -27,3 +27,7 @@ Straight, curved and diagonal runs share mitered corners. A wall ending on anoth
 Live and Build share smooth camera motion. Hold a right drag to keep panning, use the wheel to zoom toward the pointer and press **T** to toggle the overhead plan. Right-click a portrait to follow. Manual movement releases follow.
 
 Keep construction lines and placement markers in Build. Hovering over open ground and opening the Live walk menu should leave the ground clear. Furniture still highlights. The hidden route grid continues to govern walk destinations.
+
+### 10:07 · Claude Code · Painted PBR materials
+
+The first texture pass made the world look too realistic. The revised [17 material sets](Materials.md) use broad color shapes and soft relief. Keep grain and photographic wear out of the artwork. Each set retains albedo, a tangent normal and packed occlusion, roughness and metalness. Compare the material samples with the missing-texture fallback before replacing a set.

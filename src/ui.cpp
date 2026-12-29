@@ -59,9 +59,8 @@ void UI::init(Renderer& renderer, const fs::path& images) {
     renderer.upload(1, side, side, pixels.data());
     int slot = 2;
     for (const char* file :
-         {"moving-day.png", "neighborhoods.png", "first-home.png", "residents.png", "home-materials.png"}) {
+         {"moving-day.png", "neighborhoods.png", "first-home.png", "residents.png"}) {
         if (slot == 5) slot = 7;
-        if (slot == 8) slot = 12;
         int x, y;
         auto path = images / file;
         std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> img(

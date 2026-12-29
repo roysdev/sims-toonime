@@ -79,6 +79,6 @@ $run.ExitCode
 
 For gameplay-only tests configure with `-DDAYBLOOM_GAME=OFF`. This path needs only CMake and a C++20 compiler.
 
-The [phase plan](docs/Plan.md) lists shipped work and remaining scope. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
+The [phase plan](docs/Plan.md) lists shipped work and remaining scope. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [materials guide](docs/Materials.md) explains the PBR textures and how to replace them. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
 
 Version 7 saves use stable resident and furniture identifiers. Versions 1 through 6 load in this build. Keep a copy before saving if you plan to open the home in an older build.

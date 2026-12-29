@@ -43,6 +43,8 @@ glm::vec3 hairColor(int index);
 glm::vec3 outfitColor(int index);
 ResidentColors residentColors(const Character&);
 void drawItem(std::vector<Vertex>& vertices, Tool type);
+// A sphere and a slab of every textured surface, centered on the origin.
+void drawMaterialSamples(std::vector<Vertex>& vertices);
 bool cutawayWall(const Wall& w, const House& house, const SceneOptions& view);
 
 // Appends triangles. In creator mode the resident stands at the world origin.

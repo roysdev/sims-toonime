@@ -31,12 +31,26 @@ enum class Surface : unsigned {
     Grass,
     Bark,
     Glass,
-    Hair
+    Hair,
+    Painted,
+    Terrazzo,
+    Tile,
+    Roof,
+    Brick,
+    Paving,
+    Asphalt,
+    Sand,
+    Turf,
+    Hedge,
+    Terracotta,
+    Water,
+    Count
 };
 
 struct Material {
     glm::vec4 factors{.73f, 0, 1, 0}; // roughness, metalness, occlusion, emission
-    glm::ivec4 maps{};                // normal, ORM, emissive and alpha cutoff in thousandths
+    glm::vec4 detail{1, 1, 1, 1};     // repeats per metre in U and V, normal strength, albedo strength
+    glm::ivec4 maps{};                // texture set, unused, emissive slot and alpha cutoff in thousandths
 };
 
 struct ResidentColors {
@@ -48,7 +62,7 @@ struct Lighting {
     glm::vec4 eye{}, sun{}, ambient{}, key{}, cartoon{.91f, .066f, .24f, .47f};
     glm::vec4 settings{.32f, 1.f, 0, 0}; // ink, exposure, time, lamp count
     std::array<glm::vec4, 12> lamps{};
-    std::array<Material, 16> materials{};
+    std::array<Material, size_t(Surface::Count)> materials{};
     std::array<glm::vec4,4> actors{};
     glm::vec4 focus{};
     glm::vec4 features{1,0,0,0}; // X enables directional shadows.
@@ -68,9 +82,13 @@ class Renderer {
     Renderer(GLFWwindow* window, const std::filesystem::path& shaderDirectory);
     ~Renderer();
 
-    // Slot zero is white. Slots 1 to 12 accept RGBA8 with straight alpha.
-    static constexpr int textureSlots = 13;
+    // Slot zero is white. Slots 1 to 11 accept RGBA8 with straight alpha.
+    static constexpr int textureSlots = 12;
     void upload(int slot, int width, int height, const unsigned char* rgba);
+
+    // Two square RGBA8 layers per texture set. The first holds sRGB albedo and occlusion, the second
+    // normal XY, roughness and metalness. Levels run from largest to smallest, each with every layer.
+    void uploadMaterials(int size, int layers, int levels, std::span<const unsigned char> pixels);
 
     // Both spans contain triangles. UI positions are framebuffer pixels from top left.
     // World projection must use Vulkan Y orientation and the [0,1] depth range.

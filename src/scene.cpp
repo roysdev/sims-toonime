@@ -1,5 +1,6 @@
 #include "scene.hpp"
 #include "layout.hpp"
+#include "materials.hpp"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -43,17 +44,43 @@ struct Mesh {
     V tint{1};
     float alpha = 1;
     Surface surface = Surface::Standard;
+    int grain = 0;       // Axis that wood grain and brushing follow. X already runs along U.
+    glm::vec2 shift{0}; // Starts each board at its own place in the texture.
 
     Mesh local(V p, const glm::mat3& r = glm::mat3(1)) const {
         return {out, origin + axes * p, axes * r, tint, alpha, surface};
     }
 
-    Vertex vertex(V p, V color, V n) const {
-        auto kind = surface;
-        if (kind == Surface::Standard && (color == oak || color == wood)) kind = Surface::Oak;
-        const auto normal = glm::abs(n);
-        glm::vec2 uv = normal.y > .6f ? glm::vec2(p.x, p.z) : glm::vec2(normal.x > .6f ? p.z : p.x, p.y);
-        return {origin + axes * p, axes * n, {color * tint, alpha}, uv, 0, kind};
+    Surface kind(V color) const {
+        return surface == Surface::Standard && (color == oak || color == wood) ? Surface::Oak : surface;
+    }
+    bool grained(V color) const {
+        const auto k = kind(color);
+        return k == Surface::Oak || k == Surface::Painted || k == Surface::Metal;
+    }
+
+    // Texture coordinates are metres. U runs along a wall and V up it. Level faces use X and Z.
+    glm::vec2 planar(V p, V n) const {
+        const bool level = glm::dot(n, n) < .001f || std::abs(n.y) > .6f;
+        glm::vec2 uv(p.x, p.z);
+        if (!level) uv = {glm::dot(p, glm::normalize(V{n.z, 0, -n.x})), p.y};
+        if (level ? grain == 2 : grain == 1) uv = {uv.y, uv.x};
+        return uv + shift;
+    }
+
+    Vertex vertex(V p, V color, V n, glm::vec2 uv) const {
+        return {origin + axes * p, axes * n, {color * tint, alpha}, uv, 0, kind(color)};
+    }
+    Vertex vertex(V p, V color, V n) const { return vertex(p, color, n, planar(p, n)); }
+
+    // Run the grain along a part's longest side.
+    Mesh board(V p, V size, V color) const {
+        Mesh part = *this;
+        if (!grained(color)) return part;
+        part.grain = size.y > size.x && size.y > size.z ? 1 : size.z > size.x ? 2 : 0;
+        const float seed = std::sin(glm::dot(p, V{12.9898f, 78.233f, 37.719f})) * 43.7585f;
+        part.shift = {seed - std::floor(seed), seed * 7.3f - std::floor(seed * 7.3f)};
+        return part;
     }
 
     void tri(V a, V b, V c, V color, V n = V(0)) const {
@@ -77,12 +104,13 @@ struct Mesh {
 
     void box(V p, V size, V color) const {
         const V a{size.x * .5f, 0, 0}, b{0, size.y * .5f, 0}, c{0, 0, size.z * .5f};
-        panel(p + a, b, c, color, {1, 0, 0});
-        panel(p - a, b, c, color, {-1, 0, 0});
-        panel(p + b, a, c, color, up);
-        panel(p - b, a, c, color, -up);
-        panel(p + c, a, b, color, {0, 0, 1});
-        panel(p - c, a, b, color, {0, 0, -1});
+        const Mesh part = board(p, size, color);
+        part.panel(p + a, b, c, color, {1, 0, 0});
+        part.panel(p - a, b, c, color, {-1, 0, 0});
+        part.panel(p + b, a, c, color, up);
+        part.panel(p - b, a, c, color, -up);
+        part.panel(p + c, a, b, color, {0, 0, 1});
+        part.panel(p - c, a, b, color, {0, 0, -1});
     }
 
     // Sample six rounded faces on a shared bevel radius, retaining a flat central panel.
@@ -90,10 +118,13 @@ struct Mesh {
         V half = size * .5f;
         float r = std::min({radius, half.x * .94f, half.y * .94f, half.z * .94f});
         V core = half - V(r);
+        const Mesh part = board(center, size, color);
         for (int axis = 0; axis < 3; axis++)
             for (float side : {-1.f, 1.f}) {
                 int u = (axis + 1) % 3, v = (axis + 2) % 3;
                 Vertex grid[4][4];
+                V facing{0};
+                facing[axis] = side;
                 for (int i = 0; i < 4; i++)
                     for (int j = 0; j < 4; j++) {
                         V p{};
@@ -102,7 +133,9 @@ struct Mesh {
                         p[v] = (j < 2 ? -1.f : 1.f) * (j == 0 || j == 3 ? half[v] : core[v]);
                         V c = glm::clamp(p, -core, core);
                         V normal = glm::normalize(p - c);
-                        grid[i][j] = vertex(center + c + r * normal, color, normal);
+                        const V at = center + c + r * normal;
+                        // The whole face shares one projection, so the bevel does not smear.
+                        grid[i][j] = part.vertex(at, color, normal, part.planar(at, facing));
                         if (!i || !j) continue;
                         const auto& a = grid[i - 1][j - 1];
                         const auto& b = grid[i - 1][j];
@@ -115,6 +148,8 @@ struct Mesh {
     // Tapered cylinders, elliptical shadows and plates use the same horizontal rings.
     void ring(V p, float rx, float rz, V color, int sides = 12, float height = 0, float topScale = 1) const {
         V prev{rx, 0, 0};
+        const bool upright = grained(color);
+        const float arc = pi * (rx + rz) / sides;
         for (int i = 1; i <= sides; ++i) {
             float a = (2 * pi * i) / sides;
             V next{rx * std::cos(a), 0, rz * std::sin(a)};
@@ -123,7 +158,15 @@ struct Mesh {
             } else {
                 V top = p + up * height;
                 V n = glm::normalize(glm::cross(top - p + prev * (topScale - 1), next - prev));
-                quad(p + prev, p + next, top + next * topScale, top + prev * topScale, color, n);
+                // Unroll the side. Grain climbs a leg, while bark and thrown clay wrap around it.
+                auto corner = [&](V at, int step, float h) {
+                    glm::vec2 uv(step * arc, h);
+                    return vertex(at, color, n, upright ? glm::vec2(uv.y, uv.x) : uv);
+                };
+                const Vertex a0 = corner(p + prev, i - 1, 0), b0 = corner(p + next, i, 0),
+                             c0 = corner(top + next * topScale, i, height),
+                             d0 = corner(top + prev * topScale, i - 1, height);
+                out.insert(out.end(), {a0, b0, c0, a0, c0, d0});
                 tri(top, top + prev * topScale, top + next * topScale, color, up);
                 tri(p, p + prev, p + next, color, -up);
             }
@@ -134,6 +177,14 @@ struct Mesh {
     // Smooth ellipsoids retain broad bands in the toon shader.
     void puff(V p, V radii, V color, int sides = 8, int bands = 4) const {
         std::array<Vertex, 25> previous;
+        // Unwrap from the top down, which hides the pinch underneath. Measure along the surface
+        // so flat cushions and long leaves keep an even texture density.
+        std::array<float, 25> reach{};
+        const float girth = (radii.x + radii.z) * .5f;
+        for (int j = bands; j-- > 0;) {
+            const float mid = pi * ((j + .5f) / bands - .5f);
+            reach[j] = reach[j + 1] + pi / bands * std::hypot(girth * std::sin(mid), radii.y * std::cos(mid));
+        }
         for (int j = 0; j <= bands; ++j) {
             float phi = pi * (float(j) / bands - .5f);
             float r = std::cos(phi);
@@ -141,7 +192,8 @@ struct Mesh {
             for (int i = 0; i <= sides; ++i) {
                 float a = (2 * pi * i) / sides;
                 V d{std::cos(a) * r, std::sin(phi), std::sin(a) * r};
-                Vertex v = vertex(p + d * radii, color, glm::normalize(d / radii));
+                const glm::vec2 uv = glm::vec2(std::cos(a) * radii.x, std::sin(a) * radii.z) * (reach[j] / girth);
+                Vertex v = vertex(p + d * radii, color, glm::normalize(d / radii), uv);
                 if (j && i) {
                     if (j != 1) {
                         out.push_back(left);
@@ -521,10 +573,11 @@ void resident(Mesh m, const Character& p, float time, bool walking, Tool use = T
 }
 
 void plant(Mesh m, float k = 1) {
-    m.surface = Surface::Ceramic;
+    m.surface = Surface::Terracotta;
     m.ring({}, .195f * k, .195f * k, coral, 10, .397f * k, 1.33f);
     m.ring({0, .375f * k, 0}, .285f * k, .285f * k, cream, 10, .082f * k);
     m.ring({0, .459f * k, 0}, .254f * k, .254f * k, wood * .7f);
+    m.surface = Surface::Ceramic; // Waxy leaves
     for (int j = 0; j < 6; ++j) {
         Mesh branch = m.local({0, .448f * k, 0}, yaw(j * 2.4f) * tilt(.27f + j * .17f));
         V leaf = j % 2 ? rgb(0x5aba76) : rgb(0x248e73);
@@ -575,7 +628,7 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         m.surface = Surface::Ceramic;
         m.softBox({0, .096f, 0}, {.967f, .183f, .967f}, cream, .038f);
         m.box({0, .186f, 0}, {.839f, .012f, .839f}, rgb(0xbde1df));
-        m.box({0, 1.165f, -.433f}, {.943f, 2.13f, .055f}, rgb(0x66b3ba));
+        m.coated(Surface::Tile).box({0, 1.165f, -.433f}, {.943f, 2.13f, .055f}, rgb(0x66b3ba));
         m.surface = Surface::Metal;
         for (float x : {-.457f, .457f}) {
             m.box({x, 1.155f, .42f}, {.04f, 2.154f, .039f}, cream);
@@ -623,7 +676,7 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
                 m.box({-.18f + .04f * i, .767f, .091f + .04f * j}, {.034f, .01f, .031f},
                       i == 9 ? coral : white);
         m.ring({0, 0, .331f}, .121f, .121f, wood, 8, .372f);
-        m.ring({0, .373f, .331f}, .159f, .159f, teal, 8, .091f);
+        m.coated(Surface::Cloth).ring({0, .373f, .331f}, .159f, .159f, teal, 8, .091f);
         break;
     case Tool::Plant:
         plant(m);
@@ -652,12 +705,12 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         if (chair) {
             m.coated(Surface::Cloth).softBox({0, h + .057f, 0}, {w, .075f, d}, teal, .035f);
             m.box({0, h + .336f, -.244f}, {w, .614f, .064f}, wood);
-            m.box({0, h + .394f, -.202f}, {.44f, .374f, .067f}, teal);
+            m.coated(Surface::Cloth).box({0, h + .394f, -.202f}, {.44f, .374f, .067f}, teal);
         } else {
-            m.box({0, h + .048f, 0}, {.413f, .013f, d + .025f}, coral);
+            m.coated(Surface::Cloth).box({0, h + .048f, 0}, {.413f, .013f, d + .025f}, coral);
             plant(m.local({0, h + .066f, 0}), .36f);
             for (float x : {-.569f, .569f})
-                m.ring({x, h + .05f, 0}, .222f, .214f, cream, 14, .026f);
+                m.coated(Surface::Ceramic).ring({x, h + .05f, 0}, .222f, .214f, cream, 14, .026f);
         }
         break;
     }
@@ -668,7 +721,7 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         m.coated(Surface::Metal).ring({}, .029f, .029f, gold, 8, 1.54f);
         m.coated(Surface::Emissive).puff({0, 1.268f, 0}, V(.113f), white);
         m.coated(Surface::Emissive).ring({0, 1.253f, 0}, .377f, .377f, rgb(0xffd477), 14, .398f, .62f);
-        m.ring({0, 1.24f, 0}, .382f, .382f, coral, 14, .042f);
+        m.coated(Surface::Cloth).ring({0, 1.24f, 0}, .382f, .382f, coral, 14, .042f);
         break;
     case Tool::Bookcase:
         m.box({0, .884f, -.308f}, {.93f, 1.779f, .069f}, wood);
@@ -682,7 +735,8 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
             for (int i = 0; i < 7; ++i) {
                 float size = .219f + .039f * ((i + j * 2) % 4);
                 float x = -.331f + .107f * i;
-                m.box({x, h + .033f + size * .5f, -.081f}, {.097f, size, .277f}, spines[(i + j * 3) % 6]);
+                m.coated(Surface::Cloth)
+                    .box({x, h + .033f + size * .5f, -.081f}, {.097f, size, .277f}, spines[(i + j * 3) % 6]);
                 m.box({x, h + .032f + size, .004f}, {.081f, .005f, .091f}, cream);
                 m.box({x, h + .107f, .062f}, {.091f, .024f, .013f}, cream);
             }
@@ -693,7 +747,7 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
     case Tool::Dresser: {
         float w = type == Tool::Dresser ? 1.896f : .942f;
         m.box({0, .438f, 0}, {w, .862f, .754f}, wood);
-        m.coated(type == Tool::Dresser ? Surface::Oak : Surface::Ceramic)
+        m.coated(type == Tool::Dresser ? Surface::Oak : Surface::Terrazzo)
             .softBox({0, .893f, 0}, {w + .039f, .09f, .842f}, type == Tool::Dresser ? oak : cream, .021f);
         for (int i = 0; i < 3; ++i) {
             m.coated(Surface::Oak)
@@ -713,11 +767,12 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         break;
     }
     case Tool::Tree:
-        m.ring({}, .144f, .144f, wood, 9, 1.639f, .631f);
+        m.coated(Surface::Bark).ring({}, .144f, .144f, wood, 9, 1.639f, .631f);
+        m.surface = Surface::Hedge;
         m.puff({0, 1.654f, 0}, {.83f, .81f, .806f}, rgb(0x319e73), 10, 6);
         m.puff({-.288f, 2.091f, .118f}, {.598f, .651f, .601f}, rgb(0x78c855), 9, 5);
         for (float x : {-.378f, .199f})
-            m.puff({x, 1.679f, .706f}, V(.112f), coral);
+            m.coated(Surface::Clearcoat).puff({x, 1.679f, .706f}, V(.112f), coral);
         break;
     case Tool::Flowers:
         for (int i = 0; i < 7; ++i) {
@@ -847,6 +902,8 @@ Mesh atWall(Mesh m, Wall w) {
 constexpr V paints[]{rgb(0xffe3b6), rgb(0xffbbc6), rgb(0xa8e4ce), rgb(0xb2d9ff)};
 constexpr V finishes[]{rgb(0xffd59a), rgb(0xb47254), rgb(0xf5f4de), rgb(0x77c8c6)};
 constexpr V grounds[]{rgb(0x75ba69), rgb(0xf8d797), rgb(0xc5805b), rgb(0xb3b3b8)};
+constexpr Surface finishSurfaces[]{Surface::Floor, Surface::Floor, Surface::Tile, Surface::Tile};
+constexpr Surface groundSurfaces[]{Surface::Turf, Surface::Sand, Surface::Brick, Surface::Paving};
 
 constexpr float cutHeight = .213f, halfWallHeight = 1.054f, wallHeight = 2.404f;
 constexpr float trimDepth = .172f, windowJamb = .076f, doorJamb = .083f;
@@ -945,7 +1002,8 @@ void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float h
     };
     if (low && type == Tool::Door) {
         // A visible break in the cutaway wall and a brass threshold mark the passage.
-        m.box({0, .037f, 0}, {.95f, .044f, .246f}, gold);
+        m.coated(Surface::Metal).box({0, .037f, 0}, {.95f, .044f, .246f}, gold);
+        world.surface = Surface::Painted;
         jambs(world, .1425f, .198f, .39f, .207f, teal);
         jambs(world, .1545f, .393f, .057f, .228f, cream);
         return;
@@ -959,14 +1017,15 @@ void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float h
         } else
             wallBand(paint, a, b, height * .5f, height, .125f, plaster);
     }
+    world.surface = m.surface = Surface::Painted;
     if (low) {
         wallBand(world, a, b, height, .044f, .163f, type == Tool::Window ? sky : finish ? plaster : trim);
         return;
     }
     if (type == Tool::Window) {
         for (float sign : {-1.f, 1.f}) {
-            m.box({sign * .407f, 1.351f, 0}, {.071f, 1.108f, .18f}, wood);
-            m.box({0, 1.351f + sign * .508f, 0}, {.777f, .057f, .19f}, wood);
+            m.coated(Surface::Oak).box({sign * .407f, 1.351f, 0}, {.071f, 1.108f, .18f}, wood);
+            m.coated(Surface::Oak).box({0, 1.351f + sign * .508f, 0}, {.777f, .057f, .19f}, wood);
         }
         Mesh pane = m.coated(Surface::Glass);
         pane.alpha *= .16f;
@@ -978,12 +1037,12 @@ void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float h
     if (type == Tool::Door) {
         wallBand(world.coated(Surface::Plaster), a, b, 2.237f, .34f, .125f, plaster);
         jambs(world, doorJamb, 1.047f, 2.094f, .164f, trim);
-        wallBand(world, a, b, 2.091f, .102f, .192f, wood);
-        m.coated(Surface::Oak).softBox({0, 1.032f, 0}, {.835f, 2.024f, .075f}, teal, .015f);
+        wallBand(world.coated(Surface::Oak), a, b, 2.091f, .102f, .192f, wood);
+        m.softBox({0, 1.032f, 0}, {.835f, 2.024f, .075f}, teal, .015f);
         for (float z : {-.05f, .05f})
             for (float x : {-.16f, .16f})
-                m.coated(Surface::Oak).softBox({x, .53f, z}, {.285f, .69f, .032f}, teal * .89f, .012f);
-        m.box({0, 1.471f, 0}, {.522f, .562f, .119f}, night ? gold : sky);
+                m.softBox({x, .53f, z}, {.285f, .69f, .032f}, teal * .89f, .012f);
+        m.coated(Surface::Clearcoat).box({0, 1.471f, 0}, {.522f, .562f, .119f}, night ? gold : sky);
         for (float z : {-.083f, .083f})
             m.coated(Surface::Metal).puff({.261f, .92f, z}, V(.06f), gold);
     }
@@ -1006,7 +1065,7 @@ void drawWalls(Mesh m, const House& house, const SceneOptions& view, bool night)
         for (int j = 0; j < 4; ++j) {
             float x = -.375f + .25f * j;
             frame.coated(Surface::Oak).box({x, .412f, .04f}, {.16f, .824f, .082f}, paints[w.finish]);
-            frame.box({x, .832f, .04f}, {.178f, .047f, .107f}, cream);
+            frame.coated(Surface::Painted).box({x, .832f, .04f}, {.178f, .047f, .107f}, cream);
         }
         if (w.length != 1.f) reshape(frame, first, {w.length, 1, 1});
     }
@@ -1101,10 +1160,11 @@ void tree(Mesh m, const Palette& p, float k, bool pine) {
     }
 }
 
-// Rasterize the editable footprint once per patch, with four independently seeded blades per root.
+// Rasterize the editable footprint once per patch. Each open patch may hold one tuft of fat blades,
+// and tufts gather in drifts that leave the painted ground visible between them.
 void meadow(Mesh m, const Game& game, V color, int blades, const std::vector<FloorStrip>& floors) {
     if (blades <= 0) return;
-    constexpr int density = 5;
+    constexpr int density = 4;
     const int cells = game.size() * density;
     std::vector<unsigned char> blocked(cells * cells);
     auto mask = [&](Cell a, Cell b, float pad, auto covered) {
@@ -1145,15 +1205,31 @@ void meadow(Mesh m, const Game& game, V color, int blades, const std::vector<Flo
             if (blocked[z * cells + x]) continue;
             Scatter rng{(unsigned(x) * 198491317u) ^ (unsigned(z) * 6542989u) ^ unsigned(game.world + 17)};
             bool border = std::min({z, x, cells - z - 1, cells - x - 1}) < 2;
+            const V center{(x + .2f + .6f * rng.unit()) / density, -.003f, (z + .2f + .6f * rng.unit()) / density};
+            const float drift = .5f + .3f * std::sin(center.x * 1.9f + 1.3f * std::sin(center.z * 1.1f)) +
+                                .2f * std::sin(center.z * 2.7f - center.x * .8f);
+            if (!border && rng.unit() > drift * .62f) continue;
             for (int i = 0; i < blades; i++) {
-                V root{(x + .07f + .86f * rng.unit()) / density, -.003f,
-                       (z + .07f + .86f * rng.unit()) / density};
-                float h = (.55f + .62f * rng.unit()) * (border ? .225f : .076f);
+                const V root = center + V{.045f * (rng.unit() * 2 - 1), 0, .045f * (rng.unit() * 2 - 1)};
+                float h = (.7f + .4f * rng.unit()) * (border ? .20f : .105f);
                 float seed = rng.unit();
                 for (glm::vec2 uv : {glm::vec2(-1, 0), {1, 0}, {0, 1}})
                     m.out.push_back({root, {h, 1, 0}, {color, 1}, uv, -seed, Surface::Grass});
             }
         }
+}
+
+// Courses run parallel to the ridge. Turning one side around points V toward the eaves on both.
+Mesh shingled(Mesh frame, float side, V size, V color) {
+    const Mesh slope = frame.local({}, yaw(side < 0 ? pi : 0.f)).coated(Surface::Roof);
+    const auto first = slope.out.size();
+    slope.box({}, size, color);
+    for (auto i = first; i < slope.out.size(); ++i) {
+        auto& uv = slope.out[i].uv;
+        const V local = glm::transpose(slope.axes) * slope.out[i].normal;
+        if (std::abs(local.y) > .6f) uv = {uv.y, uv.x};
+    }
+    return slope;
 }
 
 void cottage(Mesh m, V roof, bool night) {
@@ -1162,39 +1238,39 @@ void cottage(Mesh m, V roof, bool night) {
     shade.alpha = .23f;
     shade.tile({.81f, -.032f, -.72f}, 5.37f, 4.77f, ink);
     m.coated(Surface::Plaster).box({0, 1.087f, 0}, {4.5f, 2.25f, 3.85f}, cream);
-    m.box({0, .19f, 0}, {4.55f, .407f, 3.94f}, wood);
+    m.coated(Surface::Brick).box({0, .19f, 0}, {4.55f, .407f, 3.94f}, wood);
+    const Mesh trim = m.coated(Surface::Painted), glazing = m.coated(Surface::Clearcoat);
     for (float side : {-1.f, 1.f}) {
-        m.tri({-2.25f, 2.208f, 1.924f * side}, {2.25f, 2.208f, 1.924f * side}, {0, 3.786f, 1.924f * side},
-              cream, {0, 0, side});
-        auto tiles = m.local({side * 1.28f, 2.9f, 0}, tilt(-side * .606f)).coated(Surface::Ceramic);
-        tiles.box({}, {3.28f, .21f, 4.391f}, roof);
-        for (int j = 0; j < 8; ++j)
-            tiles.box({-1.48f + .411f * j, .107f, 0}, {.048f, .049f, 4.4f}, roof * .85f);
+        m.coated(Surface::Plaster)
+            .tri({-2.25f, 2.208f, 1.924f * side}, {2.25f, 2.208f, 1.924f * side}, {0, 3.786f, 1.924f * side},
+                 cream, {0, 0, side});
+        shingled(m.local({side * 1.28f, 2.9f, 0}, tilt(-side * .606f)), side, {3.28f, .21f, 4.391f}, roof);
         m.coated(Surface::Oak).box({side * 1.363f, .796f, 2.113f}, {1.142f, .127f, .303f}, oak);
         m.box({side * 1.363f, 1.35f, 1.971f}, {1.061f, 1.034f, .135f}, wood);
-        m.box({side * 1.363f, 1.35f, 2.044f}, {.886f, .872f, .063f}, pane);
-        m.box({side * 1.363f, 1.35f, 2.099f}, {.062f, .966f, .052f}, cream);
-        m.box({side * 1.363f, 1.35f, 2.093f}, {1, .07f, .055f}, cream);
-        m.box({side * 2.258f, 1.35f, 0}, {.094f, .925f, 1.01f}, pane);
+        glazing.box({side * 1.363f, 1.35f, 2.044f}, {.886f, .872f, .063f}, pane);
+        trim.box({side * 1.363f, 1.35f, 2.099f}, {.062f, .966f, .052f}, cream);
+        trim.box({side * 1.363f, 1.35f, 2.093f}, {1, .07f, .055f}, cream);
+        glazing.box({side * 2.258f, 1.35f, 0}, {.094f, .925f, 1.01f}, pane);
     }
-    m.box({0, 3.83f, 0}, {.281f, .193f, 4.46f}, roof * .9f);
-    m.box({0, .953f, 1.997f}, {.961f, 1.954f, .159f}, roof);
-    m.box({0, 1.536f, 2.103f}, {.547f, .527f, .055f}, pane);
+    m.coated(Surface::Terracotta).box({0, 3.83f, 0}, {.281f, .193f, 4.46f}, roof * .9f);
+    trim.box({0, .953f, 1.997f}, {.961f, 1.954f, .159f}, roof);
+    glazing.box({0, 1.536f, 2.103f}, {.547f, .527f, .055f}, pane);
     m.box({0, .074f, 2.297f}, {1.409f, .204f, .673f}, oak);
-    m.box({1.38f, 3.175f, -.818f}, {.591f, 1.435f, .631f}, wood);
-    m.box({1.38f, 3.866f, -.818f}, {.689f, .241f, .722f}, cream);
+    m.coated(Surface::Brick).box({1.38f, 3.175f, -.818f}, {.591f, 1.435f, .631f}, wood);
+    m.coated(Surface::Paving).box({1.38f, 3.866f, -.818f}, {.689f, .241f, .722f}, cream);
 }
 
 void waterfront(Mesh m, float n, bool river, float time, Scatter rng) {
     const float bank = river ? -4.2f : -4.85f;
     const float width = river ? 6.9f : 46.f;
-    m.tile({bank - width * .5f, -.024f, n * .5f}, width, 104, rgb(0x53c6d0));
-    m.tile({bank - .63f, -.021f, n * .5f}, 1.26f, 104, rgb(0x7de1da));
+    const Mesh lake = m.coated(Surface::Water), beach = m.coated(Surface::Sand);
+    lake.tile({bank - width * .5f, -.024f, n * .5f}, width, 104, rgb(0x53c6d0));
+    lake.tile({bank - .63f, -.021f, n * .5f}, 1.26f, 104, rgb(0x7de1da));
     if (river) {
-        m.tile({bank + .314f, -.018f, n * .5f}, .69f, 104, rgb(0xf0d2b6));
-        m.tile({bank - width - .303f, -.018f, n * .5f}, .67f, 104, rgb(0xf0d2b6));
+        beach.tile({bank + .314f, -.018f, n * .5f}, .69f, 104, rgb(0xf0d2b6));
+        beach.tile({bank - width - .303f, -.018f, n * .5f}, .67f, 104, rgb(0xf0d2b6));
     } else {
-        m.tile({bank + .951f, -.031f, n * .5f}, 1.933f, 104, rgb(0xffe0ac));
+        beach.tile({bank + .951f, -.031f, n * .5f}, 1.933f, 104, rgb(0xffe0ac));
         m.tile({bank - .099f, -.019f, n * .5f}, .215f, 104, rgb(0xfcffeb));
     }
     for (int j = 0; j < 94; ++j) {
@@ -1229,7 +1305,7 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
     const Palette& p = districts[game.world];
     const float n = float(game.size());
     Scatter rng{100u + unsigned(game.world * 10 + game.lot)};
-    m.tile({n * .5f, -.05f, n * .5f}, 104, 104, p.grass);
+    m.coated(Surface::Turf).tile({n * .5f, -.05f, n * .5f}, 104, 104, p.grass);
     m.coated(Surface::Lawn).tile({n * .5f, 0, n * .5f}, n, n, p.lawn);
     meadow(m, game, p.lawn, blades, floors);
     for (int i = 0; i < 74; ++i) {
@@ -1252,18 +1328,15 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
     for (int j = 0; j < 2; ++j) {
         Mesh street = m.local(j ? V{n + 4, 0, n * .5f} : V{n * .5f, 0, n + 4}, yaw(j ? pi * .5f : 0.f));
         const float length = j ? 104.f : n + 13.f;
-        street.coated(Surface::Plaster).tile({0, -.042f, 0}, length, 7.18f, rgb(0xe0d1bf));
-        street.tile({0, -.033f + j * .003f, 0}, length, 4.719f, rgb(0x717986));
-        for (float side : {-1.f, 1.f}) {
+        street.coated(Surface::Paving).tile({0, -.042f, 0}, length, 7.18f, rgb(0xe0d1bf));
+        street.coated(Surface::Asphalt).tile({0, -.033f + j * .003f, 0}, length, 4.719f, rgb(0x717986));
+        for (float side : {-1.f, 1.f})
             street.tile({0, -.025f, side * 2.35f}, length, .131f, cream);
-            for (float x = -n * .5f - 5; x < n * .5f + 2.8f; x += 1.33f)
-                street.tile({x, -.034f, side * 2.98f}, .027f, 1.164f, rgb(0xd7bba8));
-        }
         for (float x = -n * .5f - 5; x <= n * .5f + 1; x += 2.179f)
             street.tile({x, -.022f, 0}, 1.087f, .094f, cream);
     }
     // Keep the junction clear of the overlapping road markings.
-    m.tile({n + 4, -.023f, n + 4}, 4.704f, 4.926f, rgb(0x717986));
+    m.coated(Surface::Asphalt).tile({n + 4, -.023f, n + 4}, 4.704f, 4.926f, rgb(0x717986));
     for (int j = -3; j <= 3; ++j)
         m.tile({n - .206f, -.018f, n + 4 + .57f * j}, 1.427f, .273f, white);
 
@@ -1288,7 +1361,8 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
         float x = j % 2 ? n + .29f : -1.28f;
         float z = j % 2 ? j * .807f : n - j * .817f;
         for (int i = 0; i < 5; ++i)
-            m.puff({x + .123f * std::sin(i * 2.f), .171f + .076f * std::cos(i * 2.f), z - .403f + .2f * i},
+            m.coated(Surface::Hedge)
+                .puff({x + .123f * std::sin(i * 2.f), .171f + .076f * std::cos(i * 2.f), z - .403f + .2f * i},
                    {.279f, .247f, .304f}, glm::mix(rgb(0x48815d), rgb(0x92ac69), i * .162f), 7);
     }
 
@@ -1309,8 +1383,8 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
 
     Mesh mailbox = m.local({.615f, 0, n + .67f});
     mailbox.ring({0, -.047f, 0}, .081f, .081f, wood, 7, .776f);
-    mailbox.box({0, .859f, 0}, {.43f, .308f, .58f}, coral);
-    mailbox.puff({0, .979f, 0}, {.233f, .193f, .31f}, coral);
+    mailbox.coated(Surface::Clearcoat).box({0, .859f, 0}, {.43f, .308f, .58f}, coral);
+    mailbox.coated(Surface::Clearcoat).puff({0, .979f, 0}, {.233f, .193f, .31f}, coral);
     mailbox.box({0, .911f, .294f}, {.258f, .038f, .025f}, ink);
     mailbox.box({.22f, 1.04f, 0}, {.037f, .343f, .056f}, cream);
     mailbox.box({.22f, 1.177f, .07f}, {.049f, .095f, .207f}, gold);
@@ -1341,6 +1415,7 @@ void runner(Mesh model, const House& house, const Object& item) {
         }
     }
     V color = item.type == Tool::Bed ? rgb(0x65b7ae) : rgb(0xffaa51);
+    model.surface = Surface::Cloth;
     model.tile({0, .002f, .811f}, 1.863f, .834f, cream);
     model.tile({0, .003f, .811f}, 1.772f, .737f, color);
     for (float x : {-.754f, 0.f, .754f}) {
@@ -1359,15 +1434,13 @@ void roof(Mesh m, const Game& game) {
         Mesh cap = m.local({x + half, 2.414f, z + depth * .5f});
         for (float s : {-1.f, 1.f}) {
             float end = depth * .5f * s;
-            cap.tri({-half, 0, end}, {half, 0, end}, {0, rise, end}, cream, {0, 0, s});
-            Mesh side = cap.local({s * half * .5f, rise * .5f, 0}, tilt(-s * slope)).coated(Surface::Ceramic);
+            cap.coated(Surface::Plaster).tri({-half, 0, end}, {half, 0, end}, {0, rise, end}, cream, {0, 0, s});
             float length = std::hypot(half, rise) + .363f;
-            side.box({}, {length, .157f, depth + .551f}, color);
-            for (float y = -length * .5f + .14f; y < length * .5f; y += .414f)
-                side.box({y, .084f, 0}, {.052f, .033f, depth + .55f}, color * .87f);
-            side.box({s * length * .5f, 0, 0}, {.108f, .185f, depth + .584f}, cream);
+            Mesh side = shingled(cap.local({s * half * .5f, rise * .5f, 0}, tilt(-s * slope)), s,
+                                 {length, .157f, depth + .551f}, color);
+            side.coated(Surface::Painted).box({length * .5f, 0, 0}, {.108f, .185f, depth + .584f}, cream);
         }
-        cap.box({0, rise + .074f, 0}, {.248f, .168f, depth + .591f}, color * .76f);
+        cap.coated(Surface::Terracotta).box({0, rise + .074f, 0}, {.248f, .168f, depth + .591f}, color * .76f);
     };
     for (const auto& r : game.house.regions)
         if (r.type == Tool::Room) gable(r.at.x, r.at.z, r.width, r.depth);
@@ -1418,23 +1491,17 @@ void region(Mesh m, const Region& r, float time, float layer) {
     V center{r.at.x + w * .5f, .009f + layer, r.at.z + d * .5f};
     if (r.type == Tool::Ground) {
         center.y = .004f + layer;
-        m.tile(center, w, d, grounds[r.finish]);
-        if (r.finish == 3) {
-            for (float x = .6f; x < w; x += .6f)
-                m.tile(center + V{x - w * .5f, .0002f, 0}, .013f, d, wood);
-            for (float z = .6f; z < d; z += .6f)
-                m.tile(center + V{0, .0002f, z - d * .5f}, w, .013f, wood);
-        }
+        m.coated(groundSurfaces[r.finish]).tile(center, w, d, grounds[r.finish]);
     } else if (r.type == Tool::Pool) {
-        m.tile(center, w, d, rgb(0x509eb5));
-        outline(m, center + up * .01f, w, d, cream, .099f);
+        m.coated(Surface::Water).tile(center, w, d, rgb(0x509eb5));
+        outline(m.coated(Surface::Paving), center + up * .01f, w, d, cream, .099f);
         for (float z = .15f; z < d; z += .363f) {
             float p = std::sin(time * 2 + z * 12);
             m.tile(center + V{p * w * .315f, .001f, z - d * .5f}, std::min(.61f, w * .27f), .022f, sky);
         }
     } else {
         V color = finishes[r.finish];
-        m.coated(r.finish < 2 ? Surface::Floor : Surface::Ceramic).tile(center, w, d, color);
+        m.coated(finishSurfaces[r.finish]).tile(center, w, d, color);
     }
 }
 
@@ -1447,18 +1514,17 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std:
     for (auto s : g.house.surfaces) {
         V p{s.at.x + .5f, .004f, s.at.z + .5f};
         if (s.type == Tool::Ground) {
-            m.tile(p, 1, 1, grounds[s.finish]);
-            if (s.finish == 3) m.tile(p + V{0, .001f, 0}, .952f, .952f, rgb(0xd5d3ce));
+            m.coated(groundSurfaces[s.finish]).tile(p, 1, 1, grounds[s.finish]);
         } else if (s.type == Tool::Pool) {
-            m.tile(p + V{0, .002f, 0}, 1, 1, rgb(0x42bad5));
+            m.coated(Surface::Water).tile(p + V{0, .002f, 0}, 1, 1, rgb(0x42bad5));
             float t = std::sin(view.seconds * 2 + s.at.x * 4 + s.at.z);
             m.tile(p + V{.12f * t, .005f, .202f}, .377f, .036f, sky);
             m.tile(p + V{-.206f * t, .005f, -.231f}, .185f, .044f, white);
             for (int a : {-1, 1}) {
                 if (!g.house.poolAt({s.at.x + a, s.at.z}))
-                    m.box(p + V{a * .446f, .036f, 0}, {.113f, .101f, 1}, cream);
+                    m.coated(Surface::Paving).box(p + V{a * .446f, .036f, 0}, {.113f, .101f, 1}, cream);
                 if (!g.house.poolAt({s.at.x, s.at.z + a}))
-                    m.box(p + V{0, .036f, a * .446f}, {1, .101f, .113f}, cream);
+                    m.coated(Surface::Paving).box(p + V{0, .036f, a * .446f}, {1, .101f, .113f}, cream);
             }
         }
     }
@@ -1466,7 +1532,7 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std:
         V p{cell.x + .5f, .007f, cell.z + .5f};
         int finish = g.house.floorFinish(cell);
         V color = finishes[finish];
-        m.coated(finish < 2 ? Surface::Floor : Surface::Ceramic).tile(p, 1, 1, color);
+        m.coated(finishSurfaces[finish]).tile(p, 1, 1, color);
     }
     float layer = 0;
     for (const auto& r : g.house.regions) {
@@ -1631,9 +1697,18 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
         V center{(plan.start.x + plan.end.x + extra) * .5f, .032f, (plan.start.z + plan.end.z + extra) * .5f};
         outline(m, center, w, d, color, .079f);
         V swatch = color;
-        if (view.valid && tool == Tool::FloorPaint) swatch = finishes[finish];
-        if (view.valid && tool == Tool::Ground) swatch = grounds[finish];
-        if (view.valid && tool == Tool::Pool) swatch = sky;
+        if (view.valid && tool == Tool::FloorPaint) {
+            swatch = finishes[finish];
+            m.surface = finishSurfaces[finish];
+        }
+        if (view.valid && tool == Tool::Ground) {
+            swatch = grounds[finish];
+            m.surface = groundSurfaces[finish];
+        }
+        if (view.valid && tool == Tool::Pool) {
+            swatch = sky;
+            m.surface = Surface::Water;
+        }
         m.alpha = swatch == color ? .35f : .79f;
         m.tile(center - up * .004f, w, d, swatch);
     }
@@ -1703,6 +1778,41 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
     }
 }
 
+void drawMaterialSamples(std::vector<Vertex>& vertices) {
+    struct Sample {
+        Surface surface;
+        V color;
+    };
+    const Sample samples[]{{Surface::Oak, oak},
+                           {Surface::Painted, teal},
+                           {Surface::Plaster, paints[0]},
+                           {Surface::Cloth, coral},
+                           {Surface::Clearcoat, rgb(0x91d6bf)},
+                           {Surface::Ceramic, white},
+                           {Surface::Metal, gold},
+                           {Surface::Terrazzo, cream},
+                           {Surface::Tile, finishes[3]},
+                           {Surface::Terracotta, coral},
+                           {Surface::Brick, grounds[2]},
+                           {Surface::Roof, districts[0].roof},
+                           {Surface::Paving, grounds[3]},
+                           {Surface::Asphalt, rgb(0x717986)},
+                           {Surface::Sand, grounds[1]},
+                           {Surface::Turf, grounds[0]},
+                           {Surface::Hedge, rgb(0x65ad63)},
+                           {Surface::Bark, wood * .83f},
+                           {Surface::Water, rgb(0x53c6d0)},
+                           {Surface::Floor, finishes[0]},
+                           {Surface::Metal, cream}};
+    constexpr int columns = 7;
+    for (int i = 0; i < int(std::size(samples)); ++i) {
+        const V at{(i % columns - 3) * 1.12f, 0, (i / columns - 1) * 1.45f};
+        Mesh m = Mesh{vertices}.local(at).coated(samples[i].surface);
+        m.softBox({0, .09f, 0}, {1.02f, .18f, 1.3f}, samples[i].color, .03f);
+        m.puff({0, .58f, -.17f}, V(.4f), samples[i].color, 24, 24);
+    }
+}
+
 void drawAnimeHead(std::vector<Vertex>& vertices, const Character& p, glm::vec3 pivot, glm::mat3 axes,
                    float time, bool sleeping, bool talking) {
     Mesh base{vertices, pivot, axes};
@@ -1760,14 +1870,37 @@ Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::ma
         light.materials[unsigned(id)].factors = {rough, metal, 1, emission};
     };
     set(Surface::Skin, .67f);
-    set(Surface::Cloth, .94f);
-    set(Surface::Clearcoat, .28f);
-    set(Surface::Oak, .54f);
-    set(Surface::Metal, .24f, .91f);
-    set(Surface::Ceramic, .31f);
     set(Surface::Emissive, .52f, 0, .27f + 2.f * (1.f - daylight));
     set(Surface::Glass, .15f, .23f);
     set(Surface::Hair, .38f);
+    // Roughness multiplies the map. A negative V keeps the image upright on walls. Low albedo
+    // strength leaves flat paint over the relief of the wood below it.
+    auto cover = [&](Surface id, TextureSet map, glm::vec2 repeats, float relief, float pigment,
+                     float rough = 1.f, float metal = 0.f) {
+        light.materials[unsigned(id)] = {
+            {rough, metal, 1, 0}, {repeats, relief, pigment}, {int(map), 0, 0, 0}};
+    };
+    cover(Surface::Oak, TextureSet::Oak, {.77f, 1.8f}, .6f, 1);
+    cover(Surface::Floor, TextureSet::Oak, {.45f, .95f}, .3f, .4f);
+    cover(Surface::Painted, TextureSet::Oak, {.77f, 1.8f}, .4f, .45f, .95f);
+    cover(Surface::Cloth, TextureSet::Linen, {2.2f, -2.2f}, .6f, .8f);
+    cover(Surface::Plaster, TextureSet::Plaster, {.42f, -.42f}, .4f, .3f);
+    cover(Surface::Clearcoat, TextureSet::Glaze, {1.2f, -1.2f}, .4f, .3f, 1.4f);
+    cover(Surface::Ceramic, TextureSet::Glaze, {1.8f, -1.8f}, .5f, 1, 1.3f);
+    cover(Surface::Terrazzo, TextureSet::Terrazzo, {1.5f, -1.5f}, 0, 1);
+    cover(Surface::Tile, TextureSet::Tile, {1, -1}, .7f, 1);
+    cover(Surface::Metal, TextureSet::Metal, {1.6f, 1.6f}, 0, .9f, .9f, .94f);
+    cover(Surface::Terracotta, TextureSet::Terracotta, {1.4f, -2.2f}, .5f, .8f);
+    cover(Surface::Roof, TextureSet::Shingles, {.56f, .56f}, .8f, .9f);
+    cover(Surface::Brick, TextureSet::Brick, {.9f, -.9f}, .8f, .9f);
+    cover(Surface::Paving, TextureSet::Paving, {1 / 1.2f, -1 / 1.2f}, .6f, .75f);
+    cover(Surface::Asphalt, TextureSet::Asphalt, {.38f, .38f}, 0, .4f);
+    cover(Surface::Sand, TextureSet::Sand, {.42f, .42f}, .6f, .85f);
+    cover(Surface::Turf, TextureSet::Turf, {.34f, .34f}, .5f, 1);
+    cover(Surface::Lawn, TextureSet::Turf, {.34f, .34f}, .5f, 1);
+    cover(Surface::Hedge, TextureSet::Foliage, {1, 1}, .7f, .8f);
+    cover(Surface::Bark, TextureSet::Bark, {1.3f, -.9f}, .8f, .9f);
+    cover(Surface::Water, TextureSet::Water, {.30f, .30f}, .5f, 1);
     return light;
 }
 

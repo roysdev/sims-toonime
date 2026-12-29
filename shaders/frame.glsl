@@ -1,5 +1,5 @@
 struct Material {
-    vec4 factors;
+    vec4 factors, detail;
     ivec4 maps;
 };
 struct ResidentColors {
@@ -9,14 +9,16 @@ layout(set=0,binding=1,std140) uniform Frame {
     mat4 lightMatrix, inverseViewProjection;
     vec4 eye, sun, ambient, key, cartoon, settings;
     vec4 lamps[12];
-    Material materials[16];
+    Material materials[28];
     vec4 actors[4];
     vec4 focus, features;
     ResidentColors residents[4];
 } frame;
 
 const uint SKIN=1u, COAT=2u, CLOTH=3u, LEAF=4u, OAK=5u, METAL=6u, CERAMIC=7u,
-           BULB=8u, PLASTER=9u, FLOOR=10u, LAWN=11u, GRASS=12u, BARK=13u, GLASS=14u, HAIR=15u;
+           BULB=8u, PLASTER=9u, FLOOR=10u, LAWN=11u, GRASS=12u, BARK=13u, GLASS=14u, HAIR=15u,
+           PAINTED=16u, TERRAZZO=17u, TILE=18u, ROOF=19u, BRICK=20u, PAVING=21u, ASPHALT=22u,
+           SAND=23u, TURF=24u, HEDGE=25u, TERRACOTTA=26u, WATER=27u;
 
 float gust(vec2 p) {
     float t=frame.settings.z;

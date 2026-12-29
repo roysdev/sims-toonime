@@ -10,6 +10,7 @@ The Windows x64 Release build passed the household tests and the installed Vulka
 - Select a cottage room, page through the catalog, save a favorite, search, collapse and reopen. Check the selected card, placement footprint and compact toolbar. Use the playthrough's `placement.png` to review the [concept](BuildModeConcept.png) against the rendered game.
 - Read save versions 1 through 6, check an invalid asset identifier and resume an active task. In the installed game, open a version 5 household, use the fridge, add a chair, advance a day and reload version 7. The editor writes stable identifiers for objects, actions and the resident body. Old appearance fields are preserved.
 - Check the missing-model fallback, small and large lots, all three districts, daylight, golden hour, dusk and night. The toon shading and vegetation adapt the local renderer references to Daybloom. Exact visual equivalence to the other engines was not measured.
+- Check the [PBR materials](Materials.md). The playthrough loads all 17 texture sets, repeats the load with the folder missing, and measures the texture scale of every textured triangle in a furnished home. Flat walls, floors, roofs and paving match their real size. Compare `materials.png` with `materials-missing.png`. The Vulkan validation layer reported no errors or warnings across the full playthrough.
 
 ## Camera and input
 
@@ -43,5 +44,7 @@ The benchmark uses a hidden 1440 × 810 Vulkan window, a furnished 20 m Peachban
 | Full without sun shadows | 10.30 ms | 12.39 ms | 262 MiB |
 | Full without grass blades | 13.15 ms | 15.26 ms | 262 MiB |
 | Light | 8.95 ms | 9.96 ms | 235 MiB |
+
+The PBR materials were compared separately against the build just before them, in alternating runs on the same machine. The older build measured 19.6 and 14.4 ms in Full. The first PBR build measured 17.4 and 17.3 ms. The spread between identical runs is larger than any difference between the builds. The cartoon texture set that followed has the same dimensions and fewer grass blades. One run with it measured 13.4 ms. The texture array uses about 48 MB of GPU memory.
 
 F9 switches between Full and Light for this session. Light halves grass density and disables directional shadows. Generating the four resident meshes, including CPU skinning and faces, averaged 3.08 ms separately. Working set is sampled after each run and excludes dedicated GPU memory. These frame times include CPU work and frame synchronization. They are not isolated GPU timings or predictions for other machines.

@@ -2,8 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
 #include "resident.glsl"
-layout(binding=0) uniform sampler2D images[13];
+layout(binding=0) uniform sampler2D images[12];
 layout(binding=2) uniform sampler2D shadowMap;
+layout(binding=5) uniform sampler2DArray surfaceMaps;
 layout(location=0) in vec3 worldNormal;
 layout(location=1) in vec4 tint;
 layout(location=2) in vec2 texCoord;
@@ -47,24 +48,102 @@ float visibility(vec3 n) {
     return total/9.;
 }
 
-vec3 mappedNormal(vec3 n,int index) {
-    if(index==0) return n;
+// Each texture set has two layers. One holds albedo and occlusion, the next normal XY,
+// roughness and metalness.
+struct Pbr {
+    vec3 base, normal;
+    float occlusion, rough, metal;
+};
+
+vec2 slopeOf(vec4 detail) {
+    vec2 xy=detail.xy*2.-1.;
+    return xy/sqrt(max(1.-dot(xy,xy),.05));
+}
+
+// Staggered boards of the oak set. Every board starts elsewhere in the grain, so a floor never repeats.
+const vec2 PLANK=vec2(1.83,.217);
+void plank(vec2 p,out vec2 start,out vec2 slope,out float gap,out float shade) {
+    p.x+=floor(p.y/PLANK.y)*.731;
+    vec2 board=floor(p/PLANK);
+    vec3 r=fract(sin(vec3(dot(board,vec2(35.51,14.29)),dot(board,vec2(12.98,78.23)),dot(board,vec2(63.72,10.87))))*2345.3);
+    vec2 edge=(.5-abs(fract(p/PLANK)-.5))*PLANK;
+    float blur=.6*max(fwidth(p.y),.0006);
+    // Rounded boards with one clean painted line between them.
+    const float corner=.026;
+    float inside=min(min(edge.x,edge.y),corner-length(max(corner-edge,vec2(0))));
+    gap=mix(1.,smoothstep(.0032-blur,.0032+blur,inside),clamp(.0045/blur,.3,1.));
+    vec2 bevel=1.-smoothstep(vec2(.004),vec2(.014),edge);
+    slope=sign(fract(p/PLANK)-.5)*bevel*.22*clamp(.008/blur,0.,1.);
+    start=r.xy;
+    shade=.94+.05*floor(r.z*3.);
+}
+
+Pbr surfaceAt(Material mat,vec3 g,vec3 base) {
+    Pbr s=Pbr(base,g,1.,mat.factors.x,mat.factors.y);
+    if(mat.maps.x==0 || slot!=0) return s;
+    vec2 p=surface==FLOOR ? world.xz : texCoord;
+    vec2 uv=p*mat.detail.xy, a=dFdx(uv), b=dFdy(uv);
     vec3 dx=dFdx(world), dy=dFdy(world);
-    vec2 a=dFdx(texCoord), b=dFdy(texCoord);
+    float layer=float(mat.maps.x*2-2);
+    vec2 slope=vec2(0);
+    float gap=1.;
+    if(surface==FLOOR) {
+        vec2 start; float shade;
+        plank(p,start,slope,gap,shade);
+        uv+=start;
+        s.base*=shade;
+    }
+    vec4 color=textureGrad(surfaceMaps,vec3(uv,layer),a,b);
+    vec4 detail=textureGrad(surfaceMaps,vec3(uv,layer+1.),a,b);
+    vec2 bump=slopeOf(detail);
+    if(surface==WATER) {
+        // Two sheets of ripples drift across each other.
+        float t=frame.settings.z;
+        vec2 u=uv+vec2(.021,.013)*t, w=uv.yx*.63+vec2(-.017,.011)*t;
+        vec4 other=textureGrad(surfaceMaps,vec3(w,layer),a.yx*.63,b.yx*.63);
+        color=mix(textureGrad(surfaceMaps,vec3(u,layer),a,b),other,.4);
+        bump=.5*(slopeOf(textureGrad(surfaceMaps,vec3(u,layer+1.),a,b))+
+                 slopeOf(textureGrad(surfaceMaps,vec3(w,layer+1.),a.yx*.63,b.yx*.63)).yx);
+    }
+    // The last level is the set's average color. Dividing by it leaves the paint color in charge.
+    vec3 average=linearColor(textureLod(surfaceMaps,vec3(.5,.5,layer),16.).rgb);
+    s.base*=mix(vec3(1),linearColor(color.rgb)/max(average,vec3(.02)),mat.detail.w)*mix(vec3(.72,.60,.52),vec3(1),gap);
+    s.occlusion=mix(1.,color.a,mat.factors.z)*mix(.85,1.,gap);
+    s.rough=clamp(mat.factors.x*detail.b+.15*(1.-gap),.045,1.);
+    s.metal=mat.factors.y*detail.a;
+
+    // Solve for the directions of increasing U and V. Green points up the image, against V.
     float det=a.x*b.y-b.x*a.y;
-    if(abs(det)<1e-10) return n;
-    vec3 tangent=(dx*b.y-dy*a.y)/det;
-    tangent-=n*dot(tangent,n);
-    if(dot(tangent,tangent)<1e-9) return n;
-    tangent=normalize(tangent);
-    vec3 bitangent=cross(n,tangent)*sign(dot(cross(dx,dy),n)*det);
-    vec2 slope=(sampleMap(index).xy*2.-1.)*mix(1.,.15,frame.cartoon.x);
-    return normalize(n+tangent*slope.x+bitangent*slope.y);
+    if(abs(det)<1e-14) return s;
+    vec3 tangent=(dx*b.y-dy*a.y)/det, bitangent=(dy*a.x-dx*b.x)/det;
+    tangent-=g*dot(tangent,g);
+    bitangent-=g*dot(bitangent,g);
+    if(min(dot(tangent,tangent),dot(bitangent,bitangent))<1e-12) return s;
+    bump=bump*mat.detail.z*vec2(1,-1)+slope;
+    s.normal=normalize(g+normalize(tangent)*bump.x+normalize(bitangent)*bump.y);
+    return s;
+}
+
+// Karis' fit of the split-sum environment BRDF.
+vec3 environmentBrdf(vec3 f0,float rough,float nv) {
+    vec4 r=rough*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);
+    float a=min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y;
+    vec2 ab=vec2(-1.04,1.04)*a+r.zw;
+    return f0*ab.x+ab.y;
+}
+
+// Ground, horizon and zenith in the reflected direction. Rough surfaces see a wider blend.
+vec3 environment(vec3 r,float rough) {
+    float spread=mix(.07,1.,rough);
+    vec3 horizon=mix(vec3(.80,.90,1.),vec3(1.12,.86,.68),frame.ambient.w);
+    vec3 above=mix(horizon,vec3(.45,.68,1.),smoothstep(0.,1.,r.y)*(1.-.5*rough));
+    return mix(vec3(.25,.2,.18),above,smoothstep(-spread,spread,r.y))*mix(.34,1.,frame.sun.w);
 }
 
 // Cartoon Open World's diffuse ramp, GGX lobe, glint compression and lit rim.
-vec3 direct(vec3 l,vec3 n,vec3 v,vec3 base,float metal,float rough) {
-    float nl=max(dot(n,l),0.), nv=max(dot(n,v),.001);
+// The band follows the smooth surface g. The normal map adds relief inside it and shapes the highlight.
+vec3 direct(vec3 l,vec3 g,vec3 n,vec3 v,vec3 base,float metal,float rough) {
+    float gl=max(dot(g,l),0.), nl=max(dot(n,l),0.), nv=max(dot(n,v),.001);
     vec3 h=normalize(l+v);
     float nh=max(dot(n,h),0.);
     float a2=pow(rough,4.);
@@ -75,7 +154,8 @@ vec3 direct(vec3 l,vec3 n,vec3 v,vec3 base,float metal,float rough) {
     vec3 F=f0+(1.-f0)*pow(1.-clamp(dot(h,v),0.,1.),5.);
     vec3 spec=D*G*F/max(4.*nv,.0001);
     float cel=frame.cartoon.x,width=frame.cartoon.y;
-    float band=.055*smoothstep(0.,.1,nl)+.78*smoothstep(.32-width,.32+width,nl);
+    float band=.055*smoothstep(0.,.1,gl)+.78*smoothstep(.32-width,.32+width,gl);
+    band*=clamp(1.+1.5*(nl-gl),.5,1.5);
     vec3 diffuse=(1.-F)*(1.-metal)*base/PI*mix(nl,band,cel);
     float rim=(1.-smoothstep(.09,.22,nv))*smoothstep(.08,.35,nl)*(1.-smoothstep(.65,.93,abs(n.y)));
     vec3 edge=vec3(1.,.86,.6)*rim*cel*frame.cartoon.w*(1.-metal)/PI;
@@ -88,36 +168,6 @@ vec3 direct(vec3 l,vec3 n,vec3 v,vec3 base,float metal,float rough) {
     return diffuse+spec+edge;
 }
 
-// Mirror each hand-painted swatch inside its own gutter. Derivatives stay continuous
-// at the folds so the atlas never selects a low mip containing neighboring swatches.
-vec3 swatch(vec2 p,vec2 tile) {
-    vec2 uv=1.-abs(mod(p,2.)-1.);
-    return textureGrad(images[12],tile*.5+.023+.454*uv,.454*dFdx(p),.454*dFdy(p)).rgb;
-}
-vec3 painted(vec3 base) {
-    if (surface==OAK || surface==FLOOR) {
-        vec2 p=texCoord;
-        if(surface==FLOOR) {
-            float row=floor(world.z/.217);
-            p=vec2(world.x+row*.731,world.z);
-            vec2 plank=p/vec2(1.83,.217);
-            vec2 d=abs(fract(plank+.5)-.5)*vec2(1.83,.217);
-            float seam=smoothstep(.0,.006+fwidth(world.z)*.4,min(d.x,d.y));
-            float variation=fract(sin(dot(floor(plank),vec2(35.51,14.29)))*2345.3);
-            base*=mix(.89,1.04,variation)*mix(.71,1.,seam);
-        }
-        vec3 grain=swatch(p*vec2(.77,1.8),vec2(0));
-        return base*mix(vec3(1),grain/vec3(.87,.68,.46),.78);
-    }
-    if(surface==CLOTH && slot==0) return base*swatch(texCoord*3.,vec2(1,0))/vec3(.91,.83,.73);
-    if(surface==PLASTER) {
-        vec2 p=vec2(world.x+world.z,world.y);
-        return base*swatch(p*.92,vec2(0,1))/vec3(.99,.92,.80);
-    }
-    if(surface==CERAMIC) return base*swatch(texCoord,vec2(1))/.87;
-    return base;
-}
-
 void main() {
     if (surface==LEAF && canopyCutout(texCoord)) discard;
     Material mat=frame.materials[surface];
@@ -126,26 +176,31 @@ void main() {
     if(alpha<max(.002,float(mat.maps.w)*.001)) discard;
     bool resident=residentIndex>=0;
     vec3 base=resident ? linearColor(residentAlbedo(tex.rgb,slot==5,tint.rgb,frame.residents[residentIndex]))
-                       : painted(linearColor(tint.rgb)*linearColor(tex.rgb));
-    vec3 n=dot(worldNormal,worldNormal)>.00001?normalize(worldNormal):vec3(0,1,0);
-    n=mappedNormal(n,mat.maps.x);
-    vec3 orm=sampleMap(mat.maps.y).rgb;
-    float rough=clamp(mat.factors.x*orm.g,.09,1.);
+                       : linearColor(tint.rgb)*linearColor(tex.rgb);
+    vec3 g=dot(worldNormal,worldNormal)>.00001?normalize(worldNormal):vec3(0,1,0);
+    Pbr s=surfaceAt(mat,g,base);
+    base=s.base;
+    vec3 n=s.normal;
+    float rough=max(s.rough,.045), metal=s.metal;
     if(resident && surface==HAIR) rough=.56;
-    float metal=mat.factors.y*orm.b;
     vec3 v=normalize(frame.eye.xyz-world);
+    if(surface==TURF) base=mix(base,meadowAlbedo(world.xz*.7,base),.55);
     if(surface==LAWN || surface==GRASS) {
-        n=vec3(0,1,0);
+        if(surface==GRASS) n=g=vec3(0,1,0);
         base=meadowAlbedo(world.xz,base);
         if(surface==GRASS) base=base*mix(vec3(.73,.79,.8),vec3(1.54,1.23,.87),texCoord.y)+vec3(.034,.038,.004)*texCoord.y;
     }
-    float shade=visibility(n);
+    float shade=visibility(g);
     float cool=frame.cartoon.x*frame.cartoon.z*frame.sun.w;
     vec3 fill=frame.ambient.rgb*mix(vec3(1),vec3(1.85,1.3,2.65),cool*(1.-.75*shade));
-    vec3 sky=mix(vec3(.25,.2,.18),vec3(.66,.81,1.),.5+.5*reflect(-v,n).y);
-    vec3 light=(base*(1.-metal)*fill*(.86+.14*n.y)+sky*mix(vec3(.04),base,metal)*(1.-.55*rough))*
-               mix(1.,orm.r,mat.factors.z);
-    light+=direct(frame.sun.xyz,n,v,base,metal,rough)*frame.key.rgb*shade;
+    vec3 f0=mix(vec3(surface==COAT?.07:.04),base,metal);
+    vec3 around=environment(reflect(-v,n),rough);
+    // Metal has no pigment of its own. Warm its reflection so brass stays gold under a blue sky.
+    around=mix(around,dot(around,vec3(.213,.715,.072))*vec3(1.5,1.3,1.06),.75*metal);
+    vec3 mirror=around*environmentBrdf(f0,rough,max(abs(dot(n,v)),.001));
+    // Relief facing up catches more of the sky, which keeps texture readable in shade.
+    vec3 light=(base*(1.-metal)*fill*(.86+.14*g.y+.3*(n.y-g.y))+mirror)*s.occlusion;
+    light+=direct(frame.sun.xyz,g,n,v,base,metal,rough)*frame.key.rgb*shade;
     if(surface==LEAF) {
         float nl=max(dot(n,frame.sun.xyz),0.);
         float lit=smoothstep(.26,.40,nl);
@@ -158,9 +213,10 @@ void main() {
     for(int i=0;i<int(frame.settings.w);++i) {
         vec3 d=frame.lamps[i].xyz-world;
         float attenuation=frame.lamps[i].w/(.35+dot(d,d));
-        light+=direct(normalize(d),n,v,base,metal,rough)*vec3(2.4,1.45,.68)*attenuation;
+        light+=direct(normalize(d),g,n,v,base,metal,rough)*vec3(2.4,1.45,.68)*attenuation;
     }
     light+=mat.factors.w*base*linearColor(sampleMap(mat.maps.z).rgb);
     if(surface==GRASS || surface==LAWN) alpha=min(alpha,.985);
-    outColor=vec4(max(light,vec3(0)),alpha);
+    // Already white after tone mapping. More would spill a star through the four-tap bloom.
+    outColor=vec4(clamp(light,vec3(0),vec3(3.5)),alpha);
 }

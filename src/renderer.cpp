@@ -127,7 +127,9 @@ struct Renderer::Impl {
     VkFence finished{};
     VkSemaphore acquired{};
 
-    VkSampler sampler{}, pointSampler{};
+    VkSampler sampler{}, pointSampler{}, materialSampler{};
+    Image materialMaps;
+    bool anisotropy{};
     Buffer frame;
     struct Target {
         VkRenderPass pass{};
@@ -178,6 +180,8 @@ struct Renderer::Impl {
                 texture.reset(device);
             frame.reset(device);
             vkDestroySampler(device, pointSampler, nullptr);
+            vkDestroySampler(device, materialSampler, nullptr);
+            materialMaps.reset(device);
             vertices.reset(device);
             staging.reset(device);
             vkDestroyDevice(device, nullptr);
@@ -249,6 +253,11 @@ struct Renderer::Impl {
         dev.pQueueCreateInfos = &queues;
         dev.enabledExtensionCount = 1;
         dev.ppEnabledExtensionNames = &extension;
+        VkPhysicalDeviceFeatures available{}, features{};
+        vkGetPhysicalDeviceFeatures(gpu, &available);
+        features.samplerAnisotropy = available.samplerAnisotropy;
+        anisotropy = available.samplerAnisotropy == VK_TRUE;
+        dev.pEnabledFeatures = &features;
         check(vkCreateDevice(gpu, &dev, nullptr, &device), "Create device");
         vkGetDeviceQueue(device, family, 0, &queue);
 
@@ -269,6 +278,9 @@ struct Renderer::Impl {
         createBindings();
         constexpr unsigned char white[] = {255, 255, 255, 255};
         upload(0, 1, 1, white);
+        // A flat, white, fully rough set keeps the binding valid until the materials load.
+        constexpr unsigned char plain[] = {255, 255, 255, 255, 128, 128, 255, 0};
+        uploadMaterials(1, 2, 1, plain);
     }
 
     void createBindings() {
@@ -278,6 +290,14 @@ struct Renderer::Impl {
         filter.maxLod = VK_LOD_CLAMP_NONE;
         filter.addressModeU = filter.addressModeV = filter.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         check(vkCreateSampler(device, &filter, nullptr, &sampler), "Create texture sampler");
+
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(gpu, &properties);
+        auto repeat = filter;
+        repeat.addressModeU = repeat.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        repeat.anisotropyEnable = anisotropy;
+        repeat.maxAnisotropy = anisotropy ? std::min(8.f, properties.limits.maxSamplerAnisotropy) : 1.f;
+        check(vkCreateSampler(device, &repeat, nullptr, &materialSampler), "Create material sampler");
 
         filter.minFilter = filter.magFilter = VK_FILTER_NEAREST;
         filter.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -290,13 +310,14 @@ struct Renderer::Impl {
             {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, frag | VK_SHADER_STAGE_VERTEX_BIT, nullptr},
             {2, sampled, 1, frag, nullptr},
             {3, sampled, 1, frag, nullptr},
-            {4, sampled, 1, frag, nullptr}};
+            {4, sampled, 1, frag, nullptr},
+            {5, sampled, 1, frag, nullptr}};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         set.bindingCount = std::size(bindings);
         set.pBindings = bindings;
         check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
               "Create descriptor layout");
-        VkDescriptorPoolSize sizes[] = {{sampled, slotCount + 3}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
+        VkDescriptorPoolSize sizes[] = {{sampled, slotCount + 4}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
         VkDescriptorPoolCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         desc.maxSets = 1;
         desc.poolSizeCount = std::size(sizes);
@@ -352,12 +373,13 @@ struct Renderer::Impl {
         buffer.capacity = bytes;
     }
 
-    VkImageView createView(VkImage image, VkFormat type, VkImageAspectFlags aspect, uint32_t levels = 1) {
+    VkImageView createView(VkImage image, VkFormat type, VkImageAspectFlags aspect, uint32_t levels = 1,
+                           uint32_t layers = 1) {
         VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         info.image = image;
         info.format = type;
-        info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        info.subresourceRange = {aspect, 0, levels, 0, 1};
+        info.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        info.subresourceRange = {aspect, 0, levels, 0, layers};
         VkImageView view;
         check(vkCreateImageView(device, &info, nullptr, &view), "Create image view");
         return view;
@@ -365,13 +387,13 @@ struct Renderer::Impl {
 
     void createImage(Image& image, VkExtent2D size, VkFormat type, VkSampleCountFlagBits count,
                      VkImageUsageFlags usage, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT,
-                     uint32_t levels = 1) {
+                     uint32_t levels = 1, uint32_t layers = 1) {
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = type;
         info.extent = {size.width, size.height, 1};
         info.mipLevels = levels;
-        info.arrayLayers = 1;
+        info.arrayLayers = layers;
         info.samples = count;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
@@ -380,7 +402,7 @@ struct Renderer::Impl {
         vkGetImageMemoryRequirements(device, image.handle, &req);
         image.memory = allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         check(vkBindImageMemory(device, image.handle, image.memory, 0), "Bind image");
-        image.view = createView(image.handle, type, aspect, levels);
+        image.view = createView(image.handle, type, aspect, levels, layers);
         image.extent = size;
     }
 
@@ -410,7 +432,8 @@ struct Renderer::Impl {
     }
 
     void transition(VkImage image, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags source,
-                    VkPipelineStageFlags dest, VkAccessFlags writes, VkAccessFlags reads, uint32_t levels = 1) {
+                    VkPipelineStageFlags dest, VkAccessFlags writes, VkAccessFlags reads, uint32_t levels = 1,
+                    uint32_t layers = 1) {
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.srcAccessMask = writes;
@@ -418,7 +441,7 @@ struct Renderer::Impl {
         barrier.oldLayout = from;
         barrier.newLayout = to;
         barrier.image = image;
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, layers};
         vkCmdPipelineBarrier(cmd, source, dest, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
@@ -487,6 +510,47 @@ struct Renderer::Impl {
         write.descriptorCount = slotCount;
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo = slots.data();
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
+
+    void uploadMaterials(uint32_t size, uint32_t layers, uint32_t levels, std::span<const unsigned char> pixels) {
+        wait();
+        std::vector<VkBufferImageCopy> copies(levels);
+        VkDeviceSize bytes = 0;
+        for (uint32_t level = 0; level < levels; ++level) {
+            auto& region = copies[level];
+            region.bufferOffset = bytes;
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, layers};
+            region.imageExtent = {size >> level, size >> level, 1};
+            bytes += VkDeviceSize(size >> level) * (size >> level) * 4 * layers;
+        }
+        ensureBuffer(staging, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        std::memcpy(staging.mapped, pixels.data(), size_t(bytes));
+        materialMaps.reset(device);
+        createImage(materialMaps, {size, size}, textureFormat, VK_SAMPLE_COUNT_1_BIT,
+                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, levels,
+                    layers);
+        begin();
+        transition(materialMaps.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                   VK_ACCESS_TRANSFER_WRITE_BIT, levels, layers);
+        vkCmdCopyBufferToImage(cmd, staging.handle, materialMaps.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               levels, copies.data());
+        transition(materialMaps.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                   levels, layers);
+        submit();
+        wait();
+        staging.reset(device);
+        const VkDescriptorImageInfo info{materialSampler, materialMaps.view,
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = descriptors;
+        write.dstBinding = 5;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &info;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
 
@@ -1000,6 +1064,15 @@ void Renderer::upload(int slot, int width, int height, const unsigned char* rgba
         throw std::invalid_argument("Invalid RGBA8 texture or slot");
     impl->upload(static_cast<uint32_t>(slot), static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                  rgba);
+}
+
+void Renderer::uploadMaterials(int size, int layers, int levels, std::span<const unsigned char> pixels) {
+    size_t bytes = 0;
+    for (int i = 0; i < levels; ++i)
+        bytes += size_t(size >> i) * (size >> i) * 4 * layers;
+    if (size < 1 || layers < 2 || levels < 1 || !(size >> (levels - 1)) || pixels.size() != bytes)
+        throw std::invalid_argument("Invalid material texture array");
+    impl->uploadMaterials(uint32_t(size), uint32_t(layers), uint32_t(levels), pixels);
 }
 
 void Renderer::draw(std::span<const Vertex> world, std::span<const Vertex> ui, const glm::mat4& viewProjection,

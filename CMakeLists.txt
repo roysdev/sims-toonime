@@ -58,7 +58,8 @@ add_executable(export_residents EXCLUDE_FROM_ALL tools/export_residents.cpp)
 target_link_libraries(export_residents PRIVATE art)
 
 add_executable(Daybloom src/main.cpp src/app.cpp src/map.cpp src/creator.cpp src/catalog.cpp
-    src/live.cpp src/ui.cpp src/renderer.cpp src/resident.cpp src/portraits.cpp tests/playthrough.cpp ${shaders})
+    src/live.cpp src/ui.cpp src/renderer.cpp src/resident.cpp src/portraits.cpp src/materials.cpp
+    tests/playthrough.cpp ${shaders})
 target_link_libraries(Daybloom PRIVATE art glfw Vulkan::Vulkan)
 if(WIN32)
   target_link_libraries(Daybloom PRIVATE winmm)
@@ -72,7 +73,8 @@ install(TARGETS Daybloom RUNTIME DESTINATION .)
 install(FILES ${shaders} DESTINATION shaders)
 install(DIRECTORY large_assets DESTINATION .
     PATTERN "*.dat" EXCLUDE PATTERN "screenshots" EXCLUDE
-    PATTERN "blossom.glb" EXCLUDE PATTERN "sprout.glb" EXCLUDE)
+    PATTERN "blossom.glb" EXCLUDE PATTERN "sprout.glb" EXCLUDE
+    PATTERN "home-materials.png" EXCLUDE)
 install(FILES "${glfw_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME glfw.md)
 install(FILES "${glm_SOURCE_DIR}/copying.txt" DESTINATION licenses RENAME glm.txt)
 install(FILES "${stb_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME stb.txt)

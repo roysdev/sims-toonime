@@ -65,6 +65,8 @@ Build the first room at real scale. Give furniture thickness, softened edges and
 | Oak table and reading lamp | Joinery, edge bevels, shade thickness, switch and base | Directional grain, ceramic glaze, warm emissive shade and local light |
 | Window, wall and floor | Recessed frame, sill, trim, glass, skirting and staggered boards | Painted plaster, subtle grain, transparent glazing and varied board lengths |
 
+The [materials guide](Materials.md) lists the finished texture sets and the surfaces that use them.
+
 Give each asset a pivot, dimensions in metres, collision shape, approach point and any seat or hand targets. Use the same asset for the catalog thumbnail, placement preview and finished room. Align texture scale to the object or wall so stretching a room preserves the plank width and grain.
 
 **Review** — Move from a close-up of the fridge handle to the entire room. The metal, enamel and wood should remain distinguishable even in similar colors. Check that the sofa leaves room to walk, seats work and the window shows the garden. Check for repeated metre-wide seams that make floors look like an editing grid.

@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "layout.hpp"
 #include "camera.hpp"
+#include "materials.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,7 @@ constexpr float pi = 3.14159265f;
 App::App(GLFWwindow* w, Renderer& r, fs::path root, fs::path save)
     : window(w), renderer(r), assets(std::move(root)), savePath(std::move(save)) {
     ui.init(renderer, assets / "images");
+    loadMaterials(renderer, assets / "materials");
     models.load(renderer, assets / "models");
     mesh.reserve(90000);
 }

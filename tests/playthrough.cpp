@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "layout.hpp"
 #include "camera.hpp"
+#include "materials.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <fstream>
 #include <algorithm>
@@ -503,6 +504,69 @@ void App::smoke(const fs::path& directory) {
     yaw = -.45f;
     zoom = 4.1f;
     capture("interior");
+    {
+        // Every textured triangle needs a usable projection. A collapsed one smears its
+        // texture into streaks and leaves the normal map without a tangent.
+        const auto lighting = sceneLighting(game, scene, matrix);
+        std::array<int, size_t(Surface::Count)> used{};
+        std::array<glm::vec2, size_t(Surface::Count)> density{};
+        density.fill({1e9f, 0.f});
+        for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
+            const auto &a = mesh[i], &b = mesh[i + 1], &c = mesh[i + 2];
+            if (!lighting.materials[size_t(a.surface)].maps.x || a.texture != 0) continue;
+            const float area = glm::length(glm::cross(b.pos - a.pos, c.pos - a.pos));
+            if (area < 1e-5f) continue;
+            const auto u = b.uv - a.uv, v = c.uv - a.uv;
+            const float covered = std::abs(u.x * v.y - u.y * v.x) / area;
+            require(std::isfinite(covered));
+            ++used[size_t(a.surface)];
+            auto& range = density[size_t(a.surface)];
+            range.x = std::min(range.x, covered);
+            // Rounded shapes gather their texture at the far pole. Flat faces have no such excuse.
+            if (a.normal == b.normal && b.normal == c.normal) range.y = std::max(range.y, covered);
+        }
+        std::ofstream coverage(directory / "texture-density.txt");
+        bool even = true;
+        for (size_t i = 0; i < used.size(); ++i) {
+            if (!used[i]) continue;
+            coverage << "surface " << i << ", " << used[i] << " triangles, at least " << density[i].x
+                     << " times true area, flat faces at most " << density[i].y << '\n';
+            // Trunks and stems taper to a third of their width, which tightens the texture to match.
+            even = even && density[i].x > .5f && density[i].y < 4.f;
+        }
+        coverage.close();
+        require(even);
+        for (auto s : {Surface::Oak, Surface::Painted, Surface::Cloth, Surface::Plaster, Surface::Floor,
+                       Surface::Ceramic, Surface::Metal, Surface::Tile, Surface::Roof, Surface::Brick,
+                       Surface::Paving, Surface::Asphalt, Surface::Turf, Surface::Hedge, Surface::Bark})
+            require(used[size_t(s)] > 0);
+
+        std::vector<Vertex> samples;
+        drawMaterialSamples(samples);
+        auto view = scene;
+        view.previewHour = 10;
+        view.focus = {0, .3f, .1f};
+        view.eye = {0, 4.1f, 5.7f};
+        auto projection = glm::perspective(glm::radians(46.f), float(w) / h, .06f, 180.f);
+        projection[1][1] *= -1;
+        auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
+        auto light = sceneLighting(game, view, camera);
+        light.features.x = 0; // The shadow map frames the lot.
+        light.settings.w = 0;
+        auto shoot = [&](const char* name) {
+            auto path = directory / (std::string(name) + ".png");
+            renderer.draw(samples, {}, camera, sky, light, path.string());
+            require(fs::is_regular_file(path));
+        };
+        shoot("materials");
+        // Without the texture folder the same surfaces fall back to plain paint.
+        require(loadMaterials(renderer, directory / "missing-assets") == 0);
+        shoot("materials-missing");
+        const double before = glfwGetTime();
+        require(loadMaterials(renderer, assets / "materials") == int(TextureSet::Count) - 1);
+        std::ofstream(directory / "materials.txt")
+            << "Loading every texture set took " << (glfwGetTime() - before) * 1000 << " ms\n";
+    }
     auto savedHour = game.minute;
     game.minute = 21 * 60;
     capture("lamplight");
