@@ -91,18 +91,17 @@ struct District {
         auto layer = [&](float offset, Color c) {
             for (int i = 1; i < 6; ++i) {
                 Point a = shore[i - 1], b = shore[i];
-                quad(a + Point{0, offset}, b + Point{0, offset}, {b.x, 544}, {a.x, 544}, c);
+                a.y += offset;
+                b.y += offset;
+                if (b.y >= 544) continue;
+                if (a.y > 544) a = glm::mix(a, b, (a.y - 544) / (a.y - b.y));
+                quad(a, b, {b.x, 544}, {a.x, 544}, c);
             }
         };
         layer(-31, rgb(0xffdf9d));
-        layer(-10, paper);
-        layer(-4, rgb(0x87dfd6));
-        layer(11, rgb(0x4ec7cf));
-        for (int i = 0; i < 27; ++i) {
-            float x = 275.f + (i * 137) % 415;
-            float y = 533 - (i * 33) % int(.28f * (x - 240));
-            ui.fill({origin.x + x + std::sin(time + i) * 3, origin.y + y, 17, 3}, rgb(0xd9fff4, .65f), 2);
-        }
+        layer(-10, rgb(0x89e3d4));
+        layer(11, rgb(0x3fc0c8));
+        layer(48, rgb(0x288eb9));
         // Continue the diagonal avenue onto the timber pier.
         const Point first{333, 432.5f}, plank{6, 3}, edge{-14, 7};
         const Point last = first + 13.f * plank;
@@ -142,12 +141,9 @@ struct District {
             }
         };
         band(38, rgb(0xffdfaa));
-        band(33, rgb(0xa7f3df));
-        band(28, rgb(0x55c7cf));
-        for (int i = 0; i < 26; ++i) {
-            auto p = origin + path(15.f + i * 26) + Point{std::sin(time + i) * 4, i % 2 ? 11 : -9};
-            ui.fill({p.x, p.y, 15, 3}, rgb(0xd4fff6), 2);
-        }
+        band(33, rgb(0x89e3d4));
+        band(25, rgb(0x40b8c0));
+        band(16, rgb(0x238fa5));
         for (float x : {125.f, 553.f}) {
             Point base = origin + path(x);
             ui.fill({base.x - 20, base.y - 48, 40, 96}, rgb(0xb27452), 3);

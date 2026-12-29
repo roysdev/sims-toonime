@@ -78,9 +78,67 @@ void plank(vec2 p,out vec2 start,out vec2 slope,out float gap,out float shade) {
     shade=.94+.05*floor(r.z*3.);
 }
 
+// Interpolate two independent currents. The smaller one bends around broad swells.
+vec2 waterHash(vec2 cell) {
+    vec3 h=fract(cell.xyx*vec3(.1031,.1030,.0973));
+    h+=dot(h,h.yzx+33.33);
+    return 2.*fract((h.xx+h.yz)*h.zy)-1.;
+}
+
+vec2 waterFlow(vec2 p) {
+    vec2 cell=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(waterHash(cell),waterHash(cell+vec2(1,0)),f.x),
+               mix(waterHash(cell+vec2(0,1)),waterHash(cell+1.),f.x),f.y);
+}
+
+vec3 waterPaint(Material mat,vec3 deep,vec3 g) {
+    // A negative distance means there is no bank on that side. Pools have neither.
+    bool pool=texCoord.x<-.5, river=texCoord.y>-.5;
+    float t=frame.settings.z;
+    vec2 flow=river ? vec2(0.,.28) : pool ? vec2(.04,.03) : vec2(.16,.04);
+    vec2 p=world.xz-flow*t;
+    vec2 swell=waterFlow(p*vec2(.49,.35)+.12*sin(p.yx+.32*t));
+    vec2 drift=waterFlow(p*vec2(3.5,2.8)+swell+vec2(.22,.17)*t);
+    vec2 ripple=waterFlow(mat2(1.24,.68,-.68,1.24)*p+.66*swell+.23*drift+vec2(.13,-.12)*t);
+    vec2 slope=.64*swell+.36*ripple;
+    // The 8x8 mip contributes only broad variations in tint, never individual strokes.
+    float layer=float(mat.maps.x*2-2);
+    float paint=textureLod(surfaceMaps,vec3(p*mat.detail.xy+.18*slope,layer),6.).r
+               -textureLod(surfaceMaps,vec3(.5,.5,layer),16.).r;
+    float wave=slope.x+.48*slope.y+paint*5.;
+    float light=.6*smoothstep(-.68,.65,wave)+.4*smoothstep(.03,.29,wave);
+    vec3 color=deep*mix(.85,1.10,light);
+    if(!pool) {
+        float bank=river ? min(texCoord.x,texCoord.y) : texCoord.x;
+        float depth=bank/(river ? 2.7 : 5.6);
+        depth+=.15*wave*smoothstep(0.,.34,depth);
+        // Soft cel steps like NPR GE's shallows, with a continuous transition at the sand.
+        float tone=.65*smoothstep(.02,1.15,depth)+.18*smoothstep(.17,.41,depth)
+                   +.17*smoothstep(.55,.81,depth);
+        vec3 shallow=mix(vec3(.33,.82,.69),vec3(.014,.46,.49),smoothstep(0.,.48,depth));
+        shallow*=mix(.95,1.05,light);
+        color=mix(shallow,color,tone);
+    }
+
+    // Ripple slopes break up the reflected sky. At grazing angles the horizon dominates.
+    vec3 v=normalize(frame.eye.xyz-world);
+    vec3 n=normalize(g+vec3(slope.x,0,slope.y)*(pool ? .12 : .24));
+    float horizon=1.-clamp(dot(n,v),0.,1.);
+    float sunset=smoothstep(.67,1.,frame.ambient.w)*frame.sun.w;
+    vec3 sky=mix(vec3(.12,.59,.74),vec3(1.,.46,.34),sunset);
+    float cloud=smoothstep(.08,.64,ripple.x+.72*swell.y);
+    float reflection=(.026+.72*horizon*horizon)*(.5+.8*cloud);
+    return mix(color,sky,reflection);
+}
+
 Pbr surfaceAt(Material mat,vec3 g,vec3 base) {
     Pbr s=Pbr(base,g,1.,mat.factors.x,mat.factors.y);
     if(mat.maps.x==0 || slot!=0) return s;
+    if(surface==WATER) {
+        s.base=waterPaint(mat,base,g);
+        return s;
+    }
     vec2 p=surface==FLOOR ? world.xz : texCoord;
     vec2 uv=p*mat.detail.xy, a=dFdx(uv), b=dFdy(uv);
     vec3 dx=dFdx(world), dy=dFdy(world);
@@ -96,15 +154,6 @@ Pbr surfaceAt(Material mat,vec3 g,vec3 base) {
     vec4 color=textureGrad(surfaceMaps,vec3(uv,layer),a,b);
     vec4 detail=textureGrad(surfaceMaps,vec3(uv,layer+1.),a,b);
     vec2 bump=slopeOf(detail);
-    if(surface==WATER) {
-        // Two sheets of ripples drift across each other.
-        float t=frame.settings.z;
-        vec2 u=uv+vec2(.021,.013)*t, w=uv.yx*.63+vec2(-.017,.011)*t;
-        vec4 other=textureGrad(surfaceMaps,vec3(w,layer),a.yx*.63,b.yx*.63);
-        color=mix(textureGrad(surfaceMaps,vec3(u,layer),a,b),other,.4);
-        bump=.5*(slopeOf(textureGrad(surfaceMaps,vec3(u,layer+1.),a,b))+
-                 slopeOf(textureGrad(surfaceMaps,vec3(w,layer+1.),a.yx*.63,b.yx*.63)).yx);
-    }
     // The last level is the set's average color. Dividing by it leaves the paint color in charge.
     vec3 average=linearColor(textureLod(surfaceMaps,vec3(.5,.5,layer),16.).rgb);
     s.base*=mix(vec3(1),linearColor(color.rgb)/max(average,vec3(.02)),mat.detail.w)*mix(vec3(.72,.60,.52),vec3(1),gap);

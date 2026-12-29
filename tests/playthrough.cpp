@@ -595,7 +595,11 @@ void App::smoke(const fs::path& directory) {
             if (!lighting.materials[size_t(a.surface)].maps.x || a.texture != 0) continue;
             const float area = glm::length(glm::cross(b.pos - a.pos, c.pos - a.pos));
             if (area < 1e-5f) continue;
-            const auto u = b.uv - a.uv, v = c.uv - a.uv;
+            // Water paints in world metres. Its vertex UVs carry the bank distances.
+            auto uv = [](const Vertex& p) {
+                return p.surface == Surface::Water ? glm::vec2(p.pos.x, p.pos.z) : p.uv;
+            };
+            const auto u = uv(b) - uv(a), v = uv(c) - uv(a);
             const float covered = std::abs(u.x * v.y - u.y * v.x) / area;
             require(std::isfinite(covered));
             ++used[size_t(a.surface)];
@@ -868,5 +872,44 @@ void App::smoke(const fs::path& directory) {
         until = 0;
         capture(i == 0 ? "clover" : i == 1 ? "maple" : "peachbank");
     }
+    // Frame the water without the HUD. Include a tiled pool beside a freely sized one.
+    auto waterView = [&](int district, const char* name, float seconds = 2.f, float hour = 10.f,
+                         bool low = false) {
+        Game site;
+        require(site.buy(district, 0));
+        const bool pools = district == 1;
+        if (pools) {
+            require(site.build({Tool::Pool, {2, 3}, {4, 6}}));
+            require(site.build({Tool::Pool, {5.6, 3.25}, {10.1, 6.75}, 0, 0, true}));
+        }
+        SceneOptions view;
+        view.seconds = seconds;
+        view.previewHour = hour;
+        view.focus = pools ? glm::vec3(6, 0, 5) : glm::vec3(-7.6f, 0, 5.6f);
+        view.eye = view.focus + (pools ? glm::vec3(1, 5.4f, 4.3f) : glm::vec3(6, 6.5f, 4));
+        if (low) view.eye = view.focus + glm::vec3(4.f, 1.6f, 3.5f);
+        view.cameraYaw = std::atan2(view.eye.x - view.focus.x, view.eye.z - view.focus.z);
+        auto projection = glm::perspective(glm::radians(46.f), float(w) / h, .06f, 180.f);
+        projection[1][1] *= -1;
+        auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
+        mesh.clear();
+        drawScene(mesh, site, view);
+        bool foundWater = false;
+        for (const auto& v : mesh) {
+            if (v.surface != Surface::Water) continue;
+            foundWater = true;
+            require(pools ? v.uv.x == -1 : v.uv.x >= 0);
+            require(district == 2 ? v.uv.y >= 0 : v.uv.y == -1);
+        }
+        require(foundWater);
+        auto path = directory / name;
+        renderer.draw(mesh, {}, camera, sky, sceneLighting(site, view, camera), path.string());
+        require(fs::is_regular_file(path));
+    };
+    waterView(0, "coast.png");
+    waterView(0, "coast-low.png", 3.f, 10.f, true);
+    waterView(0, "coast-evening.png", 4.8f, 18.5f);
+    waterView(1, "pools.png");
+    waterView(2, "river.png");
 }
 } // namespace toon

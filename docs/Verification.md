@@ -14,6 +14,10 @@ The Windows x64 Release build passed the household tests and the installed Vulka
 - Check the missing-model fallback, small and large lots, all three districts, daylight, golden hour, dusk and night. The toon shading and vegetation adapt the local renderer references to Daybloom. Exact visual equivalence to the other engines was not measured.
 - Check the [PBR materials](Materials.md). The playthrough loads all 17 texture sets, repeats the load with the folder missing, and measures the texture scale of every textured triangle in a furnished home. Flat walls, floors, roofs and paving match their real size. Compare `materials.png` with `materials-missing.png`. The Vulkan validation layer reported no errors or warnings across the full playthrough.
 
+## Water review
+
+Compare `coast.png`, `coast-low.png` and `coast-evening.png` for changes in reflection and lighting. Inspect `river.png` for shallows on both banks. Inspect `pools.png` for seams and bright ripple lines. Watch the pool in Live to check that the waves move smoothly across tile boundaries. The [water notes](Materials.md#water) explain the bank-distance data checked by the playthrough.
+
 ## Camera and input
 
 Hold a right drag in Live and Build and release it to check that the view settles. Wheel zoom should keep the point under the cursor fixed. Press **T**, orbit in the overhead view and press **T** again to return. Right-click a portrait to follow, then pan away. In Live, hover on grass and open the walk menu. Neither step should draw a tile. Switch to Build and check the placement footprint with grid lines hidden.

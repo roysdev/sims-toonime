@@ -26,6 +26,7 @@ constexpr V rgb(unsigned hex) {
 constexpr V cream = rgb(0xfff2df), wood = rgb(0xa47058), oak = rgb(0xe2b588);
 constexpr V teal = rgb(0x478f8a), ink = rgb(0x302c41), white = rgb(0xfffcf3);
 constexpr V coral = rgb(0xdf7866), gold = rgb(0xf4b844), sky = rgb(0x9ccbd9);
+constexpr V poolBlue = rgb(0x24a7be);
 
 glm::mat3 yaw(float angle) {
     const float c = std::cos(angle), s = std::sin(angle);
@@ -70,6 +71,8 @@ struct Mesh {
     }
 
     Vertex vertex(V p, V color, V n, glm::vec2 uv) const {
+        // Water projects paint in world space. Only the waterfront supplies bank distances.
+        if (surface == Surface::Water) uv = glm::vec2(-1);
         return {origin + axes * p, axes * n, {color * tint, alpha}, uv, 0, kind(color)};
     }
     Vertex vertex(V p, V color, V n) const { return vertex(p, color, n, planar(p, n)); }
@@ -1295,28 +1298,41 @@ void cottage(Mesh m, V roof, bool night) {
     attic.coated(Surface::Paving).box({1.38f, 1.658f, -.818f}, {.689f, .241f, .722f}, cream);
 }
 
-void waterfront(Mesh m, float n, bool river, float time, Scatter rng) {
+void waterfront(Mesh m, float n, bool river, float time) {
+    constexpr float waterY = -.024f, deckY = .107f;
     const float bank = river ? -4.2f : -4.85f;
     const float width = river ? 6.9f : 46.f;
     const Mesh lake = m.coated(Surface::Water), beach = m.coated(Surface::Sand);
-    lake.tile({bank - width * .5f, -.024f, n * .5f}, width, 104, rgb(0x53c6d0));
-    lake.tile({bank - .63f, -.021f, n * .5f}, 1.26f, 104, rgb(0x7de1da));
-    if (river) {
-        beach.tile({bank + .314f, -.018f, n * .5f}, .69f, 104, rgb(0xf0d2b6));
-        beach.tile({bank - width - .303f, -.018f, n * .5f}, .67f, 104, rgb(0xf0d2b6));
-    } else {
-        beach.tile({bank + .951f, -.031f, n * .5f}, 1.933f, 104, rgb(0xffe0ac));
-        m.tile({bank - .099f, -.019f, n * .5f}, .215f, 104, rgb(0xfcffeb));
-    }
-    for (int j = 0; j < 94; ++j) {
-        float z = -18.f + rng.unit() * (n + 36.f);
-        float x = bank - .225f - rng.unit() * std::min(width - .3f, 15.f);
-        float w = .295f + rng.unit() * .616f;
-        float ripple = .68f + .26f * std::sin(time * 1.7f + j);
-        m.tile({x, -.01f, z}, w * ripple, .055f, glm::mix(sky, white, ripple));
+    const V deep = river ? rgb(0x116d88) : rgb(0x095f9e);
+    const V sand = river ? rgb(0xf0d2b6) : rgb(0xffe0ac);
+
+    // Each cross section follows the sand. Interpolating the bank distances keeps the
+    // shallows attached to the curves, even where the river changes width.
+    auto section = [&](float z) {
+        float nearX = bank + .29f * std::sin(.61f * z) + .12f * std::sin(1.46f * z);
+        float farX = bank - width;
+        if (river) farX += .34f * std::sin(.54f * z + 1.6f) + .15f * std::sin(1.16f * z);
+        float span = nearX - farX;
+        auto left = lake.vertex({farX, waterY, z}, deep, up);
+        auto right = lake.vertex({nearX, waterY, z}, deep, up);
+        left.uv = {span, river ? 0.f : -1.f};
+        right.uv = {0, river ? span : -1.f};
+        return std::array{right, left};
+    };
+    const float halfLength = 52.f, step = .5f;
+    auto last = section(n * .5f - halfLength);
+    for (float z = -halfLength + step; z <= halfLength; z += step) {
+        auto next = section(n * .5f + z);
+        m.out.insert(m.out.end(), {last[0], last[1], next[1], last[0], next[1], next[0]});
+        for (int side = 0; side < (river ? 2 : 1); ++side) {
+            V a = last[side].pos, b = next[side].pos;
+            V across{side ? -.74f : river ? .74f : 1.93f, 0, 0};
+            beach.quad(a, b, b + across, a + across, sand, up);
+        }
+        last = next;
     }
     const float bridge = river ? width + 1.4f : 5.8f;
-    Mesh pier = m.local({bank + .701f, .107f, n * .43f});
+    Mesh pier = m.local({bank + .701f, deckY, n * .43f});
     int boards = int(bridge / .36f);
     for (int j = 0; j < boards; ++j)
         pier.box({-.18f - .36f * j, 0, 0}, {.35f, .188f, 1.92f}, j % 2 ? oak : oak * .94f);
@@ -1326,7 +1342,10 @@ void waterfront(Mesh m, float n, bool river, float time, Scatter rng) {
         if (river) pier.box({-bridge * .5f, .614f, side * .869f}, {bridge, .101f, .148f}, coral);
     }
     if (!river) {
-        Mesh boat = pier.local({-3.46f, .056f + .051f * std::sin(time * 2), 2.046f});
+        // Keep the hull in the water throughout the bob.
+        Mesh mooring = pier.local({-3.46f, waterY - deckY, 2.046f});
+        float bob = std::sin(time * 1.6f);
+        Mesh boat = mooring.local({0, .084f + .037f * bob, 0});
         boat.ring({0, -.138f, 0}, .864f, .431f, coral, 10, .39f, 1.17f);
         boat.ring({0, .248f, 0}, 1.061f, .511f, cream, 10, .08f);
         boat.ring({}, .042f, .042f, wood, 6, 2.141f);
@@ -1378,7 +1397,7 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
     for (int j = -4; j <= 4; ++j)
         m.tile({n, -.018f, streetCenter + .57f * j}, 1.6f, .28f, white);
 
-    if (game.world != 1) waterfront(m, n, game.world == 2, time, rng);
+    if (game.world != 1) waterfront(m, n, game.world == 2, time);
     for (int i = 0; i < 5; ++i) {
         float x = i * 6.829f - 1.f;
         V roof = i % 3 == 0 ? p.roof : (i % 3 == 1 ? coral : rgb(0x5984aa));
@@ -1524,19 +1543,15 @@ void roof(Mesh m, const Game& game) {
         }
 }
 
-void region(Mesh m, const Region& r, float time, float layer) {
+void region(Mesh m, const Region& r, float layer) {
     float w = r.width, d = r.depth;
     V center{r.at.x + w * .5f, .009f + layer, r.at.z + d * .5f};
     if (r.type == Tool::Ground) {
         center.y = .004f + layer;
         m.coated(groundSurfaces[r.finish]).tile(center, w, d, grounds[r.finish]);
     } else if (r.type == Tool::Pool) {
-        m.coated(Surface::Water).tile(center, w, d, rgb(0x509eb5));
+        m.coated(Surface::Water).tile(center, w, d, poolBlue);
         outline(m.coated(Surface::Paving), center + up * .01f, w, d, cream, .099f);
-        for (float z = .15f; z < d; z += .363f) {
-            float p = std::sin(time * 2 + z * 12);
-            m.tile(center + V{p * w * .315f, .001f, z - d * .5f}, std::min(.61f, w * .27f), .022f, sky);
-        }
     } else {
         V color = finishes[r.finish];
         m.coated(finishSurfaces[r.finish]).tile(center, w, d, color);
@@ -1554,10 +1569,7 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std:
         if (s.type == Tool::Ground) {
             m.coated(groundSurfaces[s.finish]).tile(p, 1, 1, grounds[s.finish]);
         } else if (s.type == Tool::Pool) {
-            m.coated(Surface::Water).tile(p + V{0, .002f, 0}, 1, 1, rgb(0x42bad5));
-            float t = std::sin(view.seconds * 2 + s.at.x * 4 + s.at.z);
-            m.tile(p + V{.12f * t, .005f, .202f}, .377f, .036f, sky);
-            m.tile(p + V{-.206f * t, .005f, -.231f}, .185f, .044f, white);
+            m.coated(Surface::Water).tile(p + V{0, .002f, 0}, 1, 1, poolBlue);
             for (int a : {-1, 1}) {
                 if (!g.house.poolAt({s.at.x + a, s.at.z}))
                     m.coated(Surface::Paving).box(p + V{a * .446f, .036f, 0}, {.113f, .101f, 1}, cream);
@@ -1575,7 +1587,7 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std:
     float layer = 0;
     for (const auto& r : g.house.regions) {
         layer += .002f / (g.house.regions.size() + 1);
-        region(m, r, view.seconds, layer);
+        region(m, r, layer);
     }
     if (view.building && !view.hideGrid) {
         Mesh grid = m;
@@ -1746,7 +1758,7 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
             m.surface = groundSurfaces[finish];
         }
         if (view.valid && tool == Tool::Pool) {
-            swatch = sky;
+            swatch = poolBlue;
             m.surface = Surface::Water;
         }
         m.alpha = swatch == color ? .35f : .79f;
@@ -1805,7 +1817,7 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
         m.box({0, 0, 0}, {1, .073f, 1}, oak);
     } else if (type == Tool::Floor || type == Tool::FloorPaint || type == Tool::Ground || type == Tool::Pool) {
         V swatch = type == Tool::Ground       ? grounds[0]
-                   : type == Tool::Pool       ? sky
+                   : type == Tool::Pool       ? poolBlue
                    : type == Tool::FloorPaint ? finishes[3]
                                               : oak;
         for (float x : {-.25f, .25f})
@@ -1841,7 +1853,7 @@ void drawMaterialSamples(std::vector<Vertex>& vertices) {
                            {Surface::Turf, grounds[0]},
                            {Surface::Hedge, rgb(0x65ad63)},
                            {Surface::Bark, wood * .83f},
-                           {Surface::Water, rgb(0x53c6d0)},
+                           {Surface::Water, poolBlue},
                            {Surface::Floor, finishes[0]},
                            {Surface::Metal, cream}};
     constexpr int columns = 7;
@@ -1940,7 +1952,7 @@ Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::ma
     cover(Surface::Lawn, TextureSet::Turf, {.34f, .34f}, .5f, 1);
     cover(Surface::Hedge, TextureSet::Foliage, {1, 1}, .7f, .8f);
     cover(Surface::Bark, TextureSet::Bark, {1.3f, -.9f}, .8f, .9f);
-    cover(Surface::Water, TextureSet::Water, {.30f, .30f}, .5f, 1);
+    cover(Surface::Water, TextureSet::Water, {.14f, .18f}, 0, 1);
     return light;
 }
 

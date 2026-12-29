@@ -39,3 +39,7 @@ New residents start in **Intelligent** mode. They explore, seek care, use object
 ### 11:45 · Codex · Shared measurements
 
 One world unit is one metre. The [measurement definitions](../src/measurements.hpp) set reference heights of 1.69 m and 1.81 m and share seat, mattress, counter and doorway measurements with rendering and interaction poses. Check the **Look** height and the Build preview’s width × depth × height. The [scale test](../tests/scale_tests.cpp) measures geometry alongside the household tests.
+
+### 12:05 · Codex · Water at the coast, river and pool
+
+[Water shading](Materials.md#water) uses bank distance to blend turquoise shallows with deeper blue. Low angles reflect more sky. Keep the motion broad and avoid bright ripple outlines. Inspect both riverbanks, the bay at dusk and the seam between adjacent pool tiles in the playthrough captures.

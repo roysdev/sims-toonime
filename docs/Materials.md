@@ -59,3 +59,11 @@ The [renderer](../src/renderer.cpp) packs every set into one texture array to st
 The [fragment shader](../shaders/toon.frag) combines GGX sun and lamp highlights with a split-sum sky reflection. The cartoon light band follows the smooth surface, and the normal map adds relief inside it. This keeps the edge of the band clean on bumpy materials.
 
 Compare `materials.png` from the [playthrough](Verification.md) for a sphere and slab of each surface.
+
+## Water
+
+The shoreline mesh in [scene.cpp](../src/scene.cpp) supplies the distance in metres to each bank. A missing bank has distance `-1`. The river has two banks, the bay has one and pools have none.
+
+Like NPR GE, `waterPaint` in [toon.frag](../shaders/toon.frag) uses soft color steps for the shallows and reflects more sky at low angles. Broad swells and ripples move in world space, so a ripple can cross several pool tiles. Only the blurred albedo affects the water tint. The material loader still expects the full set of files.
+
+The playthrough captures the bay in `coast.png`, `coast-low.png` and `coast-evening.png`. Check both banks in `river.png` and the two pool layouts in `pools.png`.
