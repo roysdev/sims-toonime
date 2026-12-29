@@ -95,3 +95,9 @@ Household saves added resident IDs in v9, clock and movement progress in v10, ob
 ### 22:37 · Codex · Earlier history review · `caa38dd` through `3e3a6b2`
 
 This review organized the ten outstanding changes from VS Code setup through the architecture proposal, including Claude Code's camera and material work. The later simulation implementation belongs to the 22:07 chat. The proposal alone describes the earlier timing issue.
+
+## December 29, 2026
+
+### 11:21 · Codex · Fullscreen launch · `0616e51`
+
+[Startup](../src/main.cpp) selects the primary monitor's current resolution, color depth and refresh rate. Smoke tests keep their hidden 1440 × 810 window. Check the normal launch separately on a display whose mode differs from the test window.

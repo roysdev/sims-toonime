@@ -21,6 +21,8 @@ Compare `coast.png`, `coast-low.png` and `coast-evening.png` for changes in refl
 
 ## Camera and input
 
+Launch normally and check the primary monitor's resolution and refresh rate. The automated `--smoke` path deliberately uses a hidden 1440 × 810 window and cannot verify fullscreen. In the [lot picker](Places.md), select the middle sign in Maple Heights and Peachbank, then return to Worlds. The next town should open with its first lot selected and the original $20,000 intact.
+
 Hold a right drag in Live and Build and release it to check that the view settles. Wheel zoom should keep the point under the cursor fixed. Press **T**, orbit in the overhead view and press **T** again to return. Right-click a portrait to follow, then pan away. In Live, hover on grass and open the walk menu. Neither step should draw a tile. Switch to Build and check the placement footprint with grid lines hidden.
 
 ## Character review

@@ -6,7 +6,7 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 
 ## Move in
 
-1. Open **Daybloom.exe**. Keep the `large_assets` and `shaders` folders beside it. The game needs a Vulkan-capable graphics driver.
+1. Open **Daybloom.exe**. The game starts fullscreen on the primary monitor at its current resolution and refresh rate. Keep the `large_assets` and `shaders` folders beside it. The game needs a Vulkan-capable graphics driver.
 2. Select **New household**. Name and style one to four adults. Create opens in the UE5 A-pose. Turn left twice for the side view. Try **Face** for a close-up, **Wardrobe** for clothing and **Personality** for a trait. Every household starts with **$20,000**.
 3. Choose Clover Bay, Maple Heights or Peachbank. Compare the [nine lots and cottage blueprint](docs/Places.md). Each town has 12 m, 16 m and 20 m square lots. **Move in furnished** includes a home with 17 objects. **Buy empty lot & build** opens the builder. On bare land you can also buy a starter cottage for $5,160 or a furnished cottage for $7,220.
 4. In Live mode, residents start exploring on their own. Click the fridge and choose **Have a meal**, the ground to walk, a housemate to chat or a portrait to change residents. Click the large active portrait to center the camera on that resident, or right-click any portrait to follow them.
