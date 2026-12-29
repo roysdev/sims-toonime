@@ -28,7 +28,7 @@ The built-in ImageGen tool made these four PNGs. The gallery on the title screen
 
 ## Character models
 
-Flor and Elio use [fitted Meshy bodies](Characters.md) with editable anime heads, UE5 mannequin joint names and a neutral A-pose. The game retains the built-in residents as a fallback. The static Blossom and Sprout exports reproduce the earlier design.
+Flor and Elio use [full Meshy models](Characters.md) with their original skinned heads and hair, UE5 mannequin joint names and a neutral A-pose. The game retains the built-in residents as a fallback. The static Blossom and Sprout exports reproduce the earlier design.
 
 ### Historical studies
 

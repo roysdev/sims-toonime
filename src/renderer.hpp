@@ -39,6 +39,10 @@ struct Material {
     glm::ivec4 maps{};                // normal, ORM, emissive and alpha cutoff in thousandths
 };
 
+struct ResidentColors {
+    glm::vec4 skin{}, hair{}, jacket{};
+};
+
 struct Lighting {
     glm::mat4 lightMatrix{1}, inverseViewProjection{1};
     glm::vec4 eye{}, sun{}, ambient{}, key{}, cartoon{.91f, .066f, .24f, .47f};
@@ -48,6 +52,7 @@ struct Lighting {
     std::array<glm::vec4,4> actors{};
     glm::vec4 focus{};
     glm::vec4 features{1,0,0,0}; // X enables directional shadows.
+    std::array<ResidentColors, 4> residents{};
 };
 
 struct Vertex {

@@ -188,6 +188,13 @@ glm::vec3 outfitColor(int index) {
     return rgb(palette[std::clamp(index, 0, 5)]);
 }
 
+ResidentColors residentColors(const Character& p) {
+    // Alpha controls how much of the original painted color to replace.
+    return {{skinColor(p.skin), p.skin == (p.female ? 0 : 2) ? 0.f : 1.f},
+            {hairColor(p.hair), p.hair == (p.female ? 0 : 1) ? 0.f : 1.f},
+            {outfitColor(p.outfit) * (p.outfitStyle == 1 ? .72f : 1.f), 1.f}};
+}
+
 namespace {
 // Apply non-uniform shaping in the part's own frame. Inverse-transpose normals
 // keep the toon light bands and exported mesh consistent after resizing.
@@ -1572,6 +1579,8 @@ Lighting sceneLighting(const Game& game, const SceneOptions& view, const glm::ma
     light.settings.y = 1.12f + .24f * (1.f - daylight);
     light.settings.z = view.seconds;
     light.focus = {view.focus, view.cameraYaw};
+    for (int i = 0; i < game.count(); ++i)
+        light.residents[i] = residentColors(game.member(i).person);
     if (!studio)
         for (int i = 0; i < game.count(); i++) {
             const auto& a = game.member(i);

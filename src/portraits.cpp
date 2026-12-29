@@ -1,5 +1,5 @@
 #include "portraits.hpp"
-#include "scene.hpp"
+#include "resident.hpp"
 #include "ui.hpp"
 
 #include <algorithm>
@@ -9,6 +9,14 @@
 
 namespace toon {
 namespace {
+using glm::abs;
+using glm::clamp;
+using glm::max;
+using glm::mix;
+using glm::smoothstep;
+using glm::vec3;
+#include "../shaders/resident.glsl"
+
 using V = glm::vec3;
 constexpr int side = 128;
 constexpr int samples = side * 2;
@@ -29,7 +37,7 @@ float cross(Point a, Point b) {
 // An orthographic portrait is small enough to render once per appearance change.
 // The camera faces -Z, so larger world Z wins. Both triangle windings are visible.
 void rasterize(std::vector<V>& color, std::vector<float>& depth, const Vertex& a, const Vertex& b,
-               const Vertex& c) {
+               const Vertex& c, const PortraitAtlas& atlas, const ResidentColors& palette) {
     const Point p(a.pos), ab = Point(b.pos) - p, ac = Point(c.pos) - p;
     const float area = cross(ab, ac);
     if (std::abs(area) < .00001f) return;
@@ -46,22 +54,28 @@ void rasterize(std::vector<V>& color, std::vector<float>& depth, const Vertex& a
             float z = w * a.pos.z + u * b.pos.z + v * c.pos.z;
             if (z < depth[at]) continue;
             depth[at] = z;
-            color[at] = celLight(w * a.normal + u * b.normal + v * c.normal,
-                                 V(w * a.color + u * b.color + v * c.color));
+            auto tint = w * a.color + u * b.color + v * c.color;
+            V base(tint);
+            if (!atlas.pixels.empty()) {
+                auto pixel = atlas.sample(w * a.uv + u * b.uv + v * c.uv);
+                base = residentAlbedo(pixel, a.texture == 5, {tint.g, tint.b, tint.a}, palette);
+            }
+            color[at] = celLight(w * a.normal + u * b.normal + v * c.normal, base);
         }
     }
 }
 
-std::vector<unsigned char> thumbnail(const Character& person) {
+std::vector<unsigned char> thumbnail(const ResidentModels& models, const Character& person) {
     std::vector<Vertex> mesh;
-    drawAnimeHead(mesh,person,{0,1.46f,0},glm::mat3(1),0,false,false);
+    auto atlas = models.portrait(mesh, person);
+    if (atlas.pixels.empty()) drawAnimeHead(mesh, person, {0, 1.46f, 0}, glm::mat3(1), 0, false, false);
 
     float crown = .01f;
     for (const auto& v : mesh)
         crown = std::max(crown, v.pos.y);
-    const float scale = samples / (.243f * crown);
+    const float scale = samples / ((atlas.pixels.empty() ? .243f : .202f) * crown);
     for (auto& v : mesh) {
-        v.pos.x = samples * .48f + v.pos.x * scale;
+        v.pos.x = samples * (atlas.pixels.empty() ? .48f : person.female ? .54f : .51f) + v.pos.x * scale;
         v.pos.y = samples * .045f + (crown - v.pos.y) * scale;
     }
     std::vector<float> depth(samples * samples, -std::numeric_limits<float>::infinity());
@@ -69,8 +83,9 @@ std::vector<unsigned char> thumbnail(const Character& person) {
     const V pastel = glm::mix(V(mint), outfitColor(person.outfit), .32f);
     for (int y = 0; y < samples; ++y)
         std::fill_n(color.begin() + y * samples, samples, glm::mix(V(paper), pastel, .2f + .8f * y / samples));
+    const auto palette = residentColors(person);
     for (size_t i = 0; i + 2 < mesh.size(); i += 3)
-        rasterize(color, depth, mesh[i], mesh[i + 1], mesh[i + 2]);
+        rasterize(color, depth, mesh[i], mesh[i + 1], mesh[i + 2], atlas, palette);
 
     std::vector<unsigned char> rgba(side * side * 4, 255);
     for (int y = 0; y < side; ++y) {
@@ -86,7 +101,8 @@ std::vector<unsigned char> thumbnail(const Character& person) {
 }
 } // namespace
 
-void Portraits::draw(Renderer& renderer, UI& ui, const Game& game, int index, float x, float y, float radius) {
+void Portraits::draw(Renderer& renderer, UI& ui, const ResidentModels& models, const Game& game, int index,
+                     float x, float y, float radius) {
     if (index < 0 || index >= game.count() || index >= int(cached.size())) return;
     const Character& p = game.member(index).person;
     const Rect frame{x - radius, y - radius, radius * 2, radius * 2};
@@ -94,7 +110,7 @@ void Portraits::draw(Renderer& renderer, UI& ui, const Game& game, int index, fl
     Look look{p.female, p.skin, p.hair, p.outfit, p.hairStyle, p.outfitStyle, p.build, p.face};
     int slot = 8 + index;
     if (cached[index] != look) {
-        auto pixels = thumbnail(p);
+        auto pixels = thumbnail(models, p);
         renderer.upload(slot, side, side, pixels.data());
         cached[index] = look;
     }

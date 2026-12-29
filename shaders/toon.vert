@@ -16,6 +16,7 @@ layout(location = 4) in float textureSlot;
 layout(location = 5) in uint materialId;
 layout(location = 4) out vec3 world;
 layout(location = 5) flat out uint surface;
+layout(location = 6) flat out int residentIndex;
 layout(location = 0) out vec3 worldNormal;
 layout(location = 1) out vec4 tint;
 layout(location = 2) out vec2 texCoord;
@@ -57,4 +58,9 @@ void main() {
     tint = color;
     texCoord = uv;
     slot = max(0,int(textureSlot + 0.5));
+    residentIndex = -1;
+    if (camera.overlay==0u && (slot==5 || slot==6)) {
+        residentIndex = int(color.r);
+        tint = vec4(color.gba,1.);
+    }
 }

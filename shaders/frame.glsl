@@ -2,6 +2,9 @@ struct Material {
     vec4 factors;
     ivec4 maps;
 };
+struct ResidentColors {
+    vec4 skin, hair, jacket;
+};
 layout(set=0,binding=1,std140) uniform Frame {
     mat4 lightMatrix, inverseViewProjection;
     vec4 eye, sun, ambient, key, cartoon, settings;
@@ -9,6 +12,7 @@ layout(set=0,binding=1,std140) uniform Frame {
     Material materials[16];
     vec4 actors[4];
     vec4 focus, features;
+    ResidentColors residents[4];
 } frame;
 
 const uint SKIN=1u, COAT=2u, CLOTH=3u, LEAF=4u, OAK=5u, METAL=6u, CERAMIC=7u,

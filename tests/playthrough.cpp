@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "layout.hpp"
 #include "camera.hpp"
+#include <glm/gtc/matrix_transform.hpp>
 #include <fstream>
 #include <algorithm>
 #ifdef _WIN32
@@ -72,6 +73,50 @@ void App::smoke(const fs::path& directory) {
     click(cx + 475, cy - 315);
     require(creatorZoom > 2);
     capture("face");
+    auto checkHead = [&](const char* shot) {
+        Character original = game.person;
+        if (!models.available(original.female)) return;
+        auto resident = [&] {
+            std::vector<Vertex> vertices;
+            models.draw(vertices, game, scene);
+            require(!vertices.empty());
+            return vertices;
+        };
+        auto initial = resident();
+        auto crown = [](const auto& vertices) {
+            float y = 0;
+            for (auto& v : vertices) y = std::max(y, v.pos.y);
+            return y;
+        };
+        float height = crown(initial);
+        require(std::any_of(initial.begin(), initial.end(), [&](const Vertex& v) {
+            return v.pos.y > height - .05f && v.surface == Surface::Hair;
+        }));
+        for (const auto& v : initial) {
+            require(v.texture == (original.female ? 5 : 6));
+            if (v.pos.y < height - .30f) require(v.color.a == 0 && v.color.g == 0);
+        }
+        std::vector<Vertex> portrait;
+        auto atlas = models.portrait(portrait, original);
+        require(!atlas.pixels.empty() && portrait.size() == initial.size() && crown(portrait) == height);
+        game.person.face = 2;
+        auto round = resident();
+        require(round.size() == initial.size());
+        bool jawChanged = false;
+        for (size_t i = 0; i < initial.size(); ++i)
+            if (glm::distance(initial[i].pos, round[i].pos) > .002f) {
+                require(initial[i].pos.y > height - .30f);
+                jawChanged = true;
+            }
+        require(jawChanged);
+        game.person.hairStyle = 3;
+        require(crown(resident()) > height + .02f);
+        game.person.hair = original.female ? 3 : 4;
+        game.person.skin = original.female ? 4 : 0;
+        capture(shot);
+        game.person = original;
+    };
+    checkHead("flor-custom");
     click(cx + 475, cy - 315);
     click(cx - 330, cy - 76);
     require(creatorTab == 1);
@@ -94,6 +139,7 @@ void App::smoke(const fs::path& directory) {
     capture("creator-male");
     creatorZoom = 4.3f;
     capture("elio-face");
+    checkHead("elio-custom");
     creatorZoom = 1;
     previewYaw = -1.5707963f;
     capture("manny-side");
@@ -291,6 +337,20 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Live && game.count() == 2);
     until = 0;
     capture("family");
+    // Reuse the live scene for a close-up without the HUD covering either head.
+    {
+        auto view = scene;
+        auto& a = game.member(0);
+        auto& b = game.member(1);
+        view.focus = {float(a.x + b.x) * .5f, 1.49f, float(a.z + b.z) * .5f};
+        view.eye = view.focus + glm::vec3(0, .05f, 2.45f);
+        auto projection = glm::perspective(glm::radians(23.f), float(w) / h, .06f, 180.f);
+        projection[1][1] *= -1;
+        auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
+        auto path = directory / "resident-heads.png";
+        renderer.draw(mesh, {}, camera, sky, sceneLighting(game, view, camera), path.string());
+        require(std::filesystem::is_regular_file(path));
+    }
     pan = Point(-.2f, 1.3f);
     pitch = .26f;
     yaw = -.45f;
@@ -424,6 +484,8 @@ void App::smoke(const fs::path& directory) {
     ResidentModels missing;
     missing.load(renderer, directory / "missing-assets");
     require(!missing.available(true) && !missing.available(false));
+    std::vector<Vertex> fallback;
+    require(missing.portrait(fallback, game.person).pixels.empty() && fallback.empty());
     const auto legacy = directory / "legacy-v5.daybloom";
     std::ofstream(legacy) << "DAYBLOOM 5\n0 0 8000 1 600 1\n1 0\n0\n0\n1\n7 10 6 5\n0\n1 0\n"
                           << "\"Lia\" 1 0 2 1 1 1 2 0 0 0\n6.5 10.5 0 5 80 80 80 80 80\n-1 0 0 0 0 0\n"

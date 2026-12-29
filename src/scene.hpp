@@ -41,6 +41,7 @@ Lighting sceneLighting(const Game&, const SceneOptions&, const glm::mat4&);
 glm::vec3 skinColor(int index);
 glm::vec3 hairColor(int index);
 glm::vec3 outfitColor(int index);
+ResidentColors residentColors(const Character&);
 void drawItem(std::vector<Vertex>& vertices, Tool type);
 bool cutawayWall(const Wall& w, const House& house, const SceneOptions& view);
 

@@ -1,6 +1,14 @@
 # Daybloom residents
 
-See the [verification notes](Verification.md) to open the local pose comparison. Create opens on the A-pose looking straight ahead. Two left turns give the left-facing side view. Live uses the bind pose as the basis for idle, walk, seated, reach, sleep and social poses. The game draws a customizable anime head at the animated head joint. The Meshy body, clothes, shoes, skin weights and walk use an embedded GLB. A generic GLB viewer will show the original baked face.
+See the [verification notes](Verification.md) to open the local pose comparison. Create opens on the A-pose looking straight ahead. Two left turns give the left-facing side view. Live uses the bind pose as the basis for idle, walk, seated, reach, sleep and social poses.
+
+## Head and hair
+
+Create, Live and household portraits use the complete Meshy GLB, including the skinned head, neck and hair. The original skin and hair swatches preserve each model's painted colors. The built-in character and portrait are fallbacks for a missing or incompatible GLB.
+
+Each model has one mesh and one color atlas. The [importer](../src/resident.cpp) identifies regions from the unposed mesh. The [color function](../shaders/resident.glsl) uses those regions and the texture pigment to recolor hair, skin and clothing independently. The game and portrait renderer share this function. Replacement meshes with different proportions or paint may need adjustments to the masks.
+
+The face control reshapes the jaw. The first hair option keeps the original silhouette. Swept, Fuller and Lifted reshape the existing hair before animation. Existing saves retain their numeric choices, with hairstyle indices 1–3 mapped to these variations. The models have painted eyes and mouths with no separate eyelid or mouth animation.
 
 ## Reference files
 

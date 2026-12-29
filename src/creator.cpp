@@ -8,7 +8,7 @@ namespace toon {
 void App::portrait(const Character& person, float x, float y, float r) {
     for (int i = 0; i < game.count(); ++i)
         if (&game.member(i).person == &person) {
-            portraits.draw(renderer, ui, game, i, x, y, r);
+            portraits.draw(renderer, ui, models, game, i, x, y, r);
             return;
         }
 }
@@ -102,8 +102,11 @@ void App::creator(const Input& in) {
         step("Frame", p.build, {"Regular", "Slim", "Broad"}, 359);
         step("Face", p.face, {"Oval", "Angular", "Round"}, 412);
         palette("Skin tone", 466, p.skin, skinColor);
-        step("Hairstyle", p.hairStyle,
-             {p.female ? "Bob" : "Side part", p.female ? "Ponytail" : "Waves", "Long", "Bun"}, 521);
+        if (models.available(p.female))
+            step("Hairstyle", p.hairStyle, {p.female ? "Bob" : "Side part", "Swept", "Fuller", "Lifted"}, 521);
+        else
+            step("Hairstyle", p.hairStyle,
+                 {p.female ? "Bob" : "Side part", p.female ? "Ponytail" : "Waves", "Long", "Bun"}, 521);
         palette("Hair color", 577, p.hair, hairColor);
     } else {
         step("Outfit", p.outfitStyle, {"Classic", "Dark", "Sport"}, 370);
@@ -154,7 +157,7 @@ void App::creator(const Input& in) {
         next.outfit = std::array{2, 0, 3, 5}[game.count()];
         next.trait = game.count() % 3;
         next.outfitStyle = game.count() % 3;
-        next.hairStyle = game.count() % 4;
+        next.hairStyle = game.count() == 1 ? 0 : game.count() % 4;
         next.hair = game.count() % 4;
         game.addResident(next);
         creatorTab = 0;

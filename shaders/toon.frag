@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
+#include "resident.glsl"
 layout(binding=0) uniform sampler2D images[13];
 layout(binding=2) uniform sampler2D shadowMap;
 layout(location=0) in vec3 worldNormal;
@@ -9,6 +10,7 @@ layout(location=2) in vec2 texCoord;
 layout(location=3) flat in int slot;
 layout(location=4) in vec3 world;
 layout(location=5) flat in uint surface;
+layout(location=6) flat in int residentIndex;
 layout(location=0) out vec4 outColor;
 const float PI=3.14159265;
 
@@ -122,20 +124,14 @@ void main() {
     vec4 tex=sampleMap(slot);
     float alpha=tint.a*tex.a;
     if(alpha<max(.002,float(mat.maps.w)*.001)) discard;
-    vec3 base=painted(linearColor(tint.rgb)*linearColor(tex.rgb));
+    bool resident=residentIndex>=0;
+    vec3 base=resident ? linearColor(residentAlbedo(tex.rgb,slot==5,tint.rgb,frame.residents[residentIndex]))
+                       : painted(linearColor(tint.rgb)*linearColor(tex.rgb));
     vec3 n=dot(worldNormal,worldNormal)>.00001?normalize(worldNormal):vec3(0,1,0);
     n=mappedNormal(n,mat.maps.x);
-    // Mask by pigment per fragment. The teal atlas has almost zero red in
-    // the vest, so recover the painted value before applying a new color.
-    if ((slot==5 || slot==6) && any(lessThan(tint.rgb,vec3(.998)))) {
-        bool jacket = slot==5 ? tex.r>1.65*tex.g && tex.g<.53 :
-            tex.g>.18 && tex.g>tex.b*.64 && tex.b>tex.r*1.25;
-        float brightness = jacket ? (slot==5 ? tex.r/.72 : tex.g/.35) :
-            (surface==SKIN ? tex.r/(slot==5?.84:.68) : 0.);
-        base=brightness>0. ? linearColor(tint.rgb*clamp(brightness,.46,1.38)) : linearColor(tex.rgb);
-    }
     vec3 orm=sampleMap(mat.maps.y).rgb;
     float rough=clamp(mat.factors.x*orm.g,.09,1.);
+    if(resident && surface==HAIR) rough=.56;
     float metal=mat.factors.y*orm.b;
     vec3 v=normalize(frame.eye.xyz-world);
     if(surface==LAWN || surface==GRASS) {

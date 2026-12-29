@@ -1,6 +1,6 @@
 # Daybloom verification
 
-The Windows x64 Release build passed the household tests and the installed Vulkan playthrough. The playthrough produced 61 screenshots. It used packaged models, textures and compiled shaders. Meshy, Python and the reference repositories are only needed for authoring or optional checks.
+The Windows x64 Release build passed the household tests and the installed Vulkan playthrough. The playthrough produces 64 screenshots. It uses packaged models, textures and compiled shaders. Meshy, Python and the reference repositories are only needed for authoring or optional checks.
 
 ## What was checked
 
@@ -10,6 +10,8 @@ The Windows x64 Release build passed the household tests and the installed Vulka
 - Check the missing-model fallback, small and large lots, all three districts, daylight, golden hour, dusk and night. The toon shading and vegetation adapt the local renderer references to Daybloom. Exact visual equivalence to the other engines was not measured.
 
 ## Character review
+
+Compare `face.png` and `elio-face.png` with `flor-custom.png` and `elio-custom.png` for skin, hair, jaw shape and thumbnail changes. The `resident-heads.png` capture shows both residents under Live lighting. The playthrough checks that the original atlas covers the entire mesh, the portrait uses the same geometry, the head masks stay off the torso, and changes to jaw shape and hair height move the expected vertices.
 
 The [character guide](Characters.md) records the four local reference files, the fitting procedure and compatibility limits. To regenerate the comparison views in a source checkout, run these commands from the repository root after a Release build.
 

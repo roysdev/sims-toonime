@@ -44,7 +44,9 @@ foreach(stage IN ITEMS toon.vert toon.frag ui.frag post.vert post.frag shadow.fr
   set(output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${stage}.spv")
   add_custom_command(OUTPUT "${output}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-    COMMAND Vulkan::glslc "${input}" -o "${output}" DEPENDS "${input}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/frame.glsl" VERBATIM)
+    COMMAND Vulkan::glslc "${input}" -o "${output}"
+    DEPENDS "${input}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/frame.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/resident.glsl" VERBATIM)
   list(APPEND shaders "${output}")
 endforeach()
 
