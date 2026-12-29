@@ -10,9 +10,11 @@ Create a household, choose land, furnish a home and finish a paid shift. The fir
 
 ## December 27, 2026
 
-### 03:10 · Codex · Debugging in VS Code
+### 03:10 · Codex · Debugging in VS Code · `caa38dd`
 
 The [launch configuration](../.vscode/launch.json) runs the [CMake tasks](../.vscode/tasks.json) before starting the x64 Debug executable. Open the repository folder in VS Code, select **Daybloom (Debug x64)** and press **F5**. Use **Ctrl+F5** to launch without attaching the debugger.
+
+The pre-launch task builds the game target. Build `household_tests` and `scale_tests` separately before running CTest. Once the game has focus, **F5** switches the furniture placement step.
 
 ### 05:51 · Codex · Restore Flor and Elio’s faces
 
