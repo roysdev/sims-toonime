@@ -41,7 +41,19 @@ The optional Python check uses NumPy and SciPy. It checks the 161 joint names an
 
 ## Frame times
 
-The benchmark uses a hidden 1440 × 810 Vulkan window, a furnished 20 m Peachbank lot, four residents and 18 additional plantings. Each row measures 120 frames after 20 warmups on this Windows machine. The baseline is commit `a07a79d` with the same benchmark fixture added in a separate build directory. The renderer and camera differ between builds.
+The benchmark uses a hidden 1440 × 810 Vulkan window, a furnished 20 m Peachbank lot, four residents and 18 additional plantings. Each row measures 120 frames after 20 warmups on this Windows machine.
+
+The lot and neighborhood now stay in video memory between edits, and the graphics card poses the residents. This table compares the build just before that work (`0616e51`) with the one after it. Both had vertical sync turned off, because the normal build stops at this 240 Hz display's 4.2 ms per frame. Three runs of each build alternated, and the table shows the middle run.
+
+| Configuration | Before, median | After, median | Before, 95th percentile | After, 95th percentile |
+| --- | ---: | ---: | ---: | ---: |
+| Full | 21.65 ms | 1.38 ms | 25.60 ms | 1.79 ms |
+| Full without sun shadows | 17.54 ms | 1.32 ms | 19.89 ms | 1.58 ms |
+| Full without grass blades | 21.67 ms | 1.37 ms | 24.46 ms | 1.85 ms |
+
+At 3840 × 2160, one run of the new build measured 4.44 ms in Full. Posing the four residents takes 0.22 ms of processor time per frame.
+
+The older measurements below include vertical sync. Their baseline is commit `a07a79d` with the same benchmark fixture added in a separate build directory. The renderer and camera differ between builds.
 
 | Configuration | Median | 95th percentile | Process working set |
 | --- | ---: | ---: | ---: |
@@ -53,4 +65,4 @@ The benchmark uses a hidden 1440 × 810 Vulkan window, a furnished 20 m Peachban
 
 The PBR materials were compared separately against the build just before them, in alternating runs on the same machine. The older build measured 19.6 and 14.4 ms in Full. The first PBR build measured 17.4 and 17.3 ms. The spread between identical runs is larger than any difference between the builds. The cartoon texture set that followed has the same dimensions and fewer grass blades. One run with it measured 13.4 ms. The texture array uses about 48 MB of GPU memory.
 
-F9 switches between Full and Light for this session. Light halves grass density and disables directional shadows. Generating the four resident meshes, including CPU skinning and faces, averaged 3.08 ms separately. Working set is sampled after each run and excludes dedicated GPU memory. These frame times include CPU work and frame synchronization. They are not isolated GPU timings or predictions for other machines.
+F9 switches between Full and Light for this session. Light halves grass density and disables directional shadows. Working set is sampled after each run and excludes dedicated GPU memory. These frame times include CPU work and frame synchronization. They are not isolated GPU timings or predictions for other machines.
