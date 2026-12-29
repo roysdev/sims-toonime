@@ -9,9 +9,14 @@ bool validRotation(int rotation);
 int rotationFromRadians(float radians);
 float rotationRadians(int rotation);
 int rotateBy(int rotation, int steps);
+int gridRotation(float radians);
+// Convert pointer coordinates to the same world-space geometry used by saved homes.
+Plan gridPlan(Plan pointer, int lotSize, bool quarterTiles = false);
+Wall wallSection(const Wall& wall, const Plan& plan);
 // Positions and sizes in metres. Object anchors always center the mesh on
 // the original nominal footprint, independent of its measured physical size.
 Cell dimensions(Tool type, int rotation);
+Cell placementSize(Tool type);
 Cell centerOf(const Object& item);
 Cell toObjectLocal(const Object& item, Cell worldPoint);
 bool furnitureOverlap(const Object& a, const Object& b);

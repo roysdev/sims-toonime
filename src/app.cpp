@@ -15,8 +15,7 @@
 namespace toon {
 namespace fs = std::filesystem;
 using std::to_string;
-namespace {
-std::string cash(int amount) {
+std::string App::cash(int amount) {
     auto digits = to_string(std::abs(amount));
     for (int i = int(digits.size()) - 3; i > 0; i -= 3)
         digits.insert(i, ",");
@@ -24,7 +23,6 @@ std::string cash(int amount) {
 }
 
 constexpr float pi = 3.14159265f;
-} // namespace
 
 App::App(GLFWwindow* w, Renderer& r, fs::path root, fs::path save)
     : window(w), renderer(r), assets(std::move(root)), savePath(std::move(save)) {
@@ -134,7 +132,7 @@ void App::back() {
 }
 void App::rotateTool(int steps) {
     if (isFurniture(tool))
-        rotation = rotateBy(rotation, steps);
+        rotation = rotateBy(gridRotation(rotationRadians(rotation)), steps);
     else if (tool == Tool::Curve || tool == Tool::WallPaint || tool == Tool::FloorPaint || tool == Tool::Ground)
         rotation = (rotation + (steps < 0 ? 3 : 1)) % 4;
 }
@@ -185,7 +183,7 @@ void App::menu() {
             overwrite = false;
             wallMode = section = category = firstTile = previewTime = 0;
             query.clear();
-            hideGrid = true;
+            hideGrid = quarterTiles = false;
             collapsed = false;
             tool = Tool::Room;
             go(Screen::Live);
@@ -248,7 +246,7 @@ void App::moveIn(bool furnished) {
     resetView();
     dirty = true;
     wallMode = previewTime = rotation = category = section = 0;
-    hideGrid = true;
+    hideGrid = quarterTiles = false;
     collapsed = cloneMode = searching = false;
     query.clear();
     tool = Tool::Room;
@@ -461,7 +459,16 @@ void App::pick(const Input& in) {
         return;
     }
     Cell c{std::clamp(p.x, 0.f, float(game.size())), std::clamp(p.z, 0.f, float(game.size()))};
-    if (!scene.building && !game.house.metric) c = {std::floor(p.x), std::floor(p.z)};
+    if (!scene.building) {
+        if (const auto* item = selected ? selected : game.house.objectAt(c)) {
+            c = game.house.metric ? centerOf(*item) : item->at;
+        } else if (auto target = game.groundTarget(c)) {
+            c = *target;
+        } else {
+            if (in.press || in.secondary) say("Choose an open tile.");
+            return;
+        }
+    }
     scene.hover = c;
     std::string hint;
     bool valid = true;
@@ -487,7 +494,7 @@ void App::pick(const Input& in) {
             }
         if (drag && drag->editCorner) {
             drag->end = c;
-            if (in.ctrl) drag->end = {std::round(c.x * 10) / 10, std::round(c.z * 10) / 10};
+            *drag = gridPlan(*drag, game.size());
             scene.preview = *drag;
             auto q = game.quote(*drag);
             valid = scene.valid = q.valid;
@@ -495,7 +502,7 @@ void App::pick(const Input& in) {
             if (q.valid && evaluateFree(game, *drag, next).valid) scene.editedWalls = std::move(next.walls);
             char label[80]{};
             std::snprintf(label, sizeof(label), "Move %.2f m    ",
-                          std::hypot(c.x - drag->start.x, c.z - drag->start.z));
+                          std::hypot(drag->end.x - drag->start.x, drag->end.z - drag->start.z));
             hint = q.valid ? std::string(label) + cash(q.cost) : q.message;
             if (in.release) {
                 if (game.build(*drag)) {
@@ -526,22 +533,6 @@ void App::pick(const Input& in) {
             tool == Tool::Curve || tool == Tool::Wall || tool == Tool::HalfWall || tool == Tool::Fence;
         const bool stretch = line || tool == Tool::Room || tool == Tool::Floor || tool == Tool::Ground ||
                              tool == Tool::Pool || tool == Tool::FloorPaint;
-        if (!in.alt && !wallPoint && tool != Tool::Sell) {
-            if (in.ctrl) {
-                c.x = std::round(c.x * 10) / 10;
-                c.z = std::round(c.z * 10) / 10;
-            } else if (!hideGrid) {
-                float bias = isFurniture(tool) ? .5f : 0;
-                c.x = std::round(c.x - bias) + bias;
-                c.z = std::round(c.z - bias) + bias;
-            } else if (line || tool == Tool::Room) {
-                for (auto& wall : game.house.walls)
-                    for (Cell pt : {wall.at, wallEnd(wall)}) {
-                        if (std::abs(pt.x - c.x) < .075f) c.x = pt.x;
-                        if (std::abs(pt.z - c.z) < .075f) c.z = pt.z;
-                    }
-            }
-        }
         Plan plan{tool, c, c, rotation, 0, true};
         if (in.press) {
             plan.rotateDrag = in.shift && isFurniture(tool);
@@ -549,7 +540,7 @@ void App::pick(const Input& in) {
         }
         if (drag && drag->rotateDrag) {
             float dx = p.x - drag->start.x, dz = p.z - drag->start.z;
-            if (std::hypot(dx, dz) > .08f) rotation = rotationFromRadians(std::atan2(dx, dz));
+            if (std::hypot(dx, dz) > .08f) rotation = gridRotation(std::atan2(dx, dz));
             plan = *drag;
             plan.rotation = rotation;
         }
@@ -562,21 +553,16 @@ void App::pick(const Input& in) {
             plan.rotation = rotation;
             if (line && chainStart) plan.start = *chainStart;
             plan.end = c;
-            if (line && !in.alt && !in.shift) {
-                Cell delta{c.x - plan.start.x, c.z - plan.start.z};
-                float rad = std::atan2(delta.z, delta.x), unit = (in.ctrl ? 5.f : 45.f) * pi / 180;
-                float snapped = std::round(rad / unit) * unit;
-                if (in.ctrl || std::abs(rad - snapped) < .053f) {
-                    float length = std::hypot(delta.x, delta.z);
-                    plan.end = {plan.start.x + std::cos(snapped) * length,
-                                plan.start.z + std::sin(snapped) * length};
-                }
-            }
+        }
+        plan = gridPlan(plan, game.size(), quarterTiles);
+        if (stretch) {
             if (!drag && !chainStart) {
-                hint = line ? "Click or drag a wall" : "Drag to set the size";
-            } else if (line && drag && !chainStart && in.release &&
-                       std::hypot(c.x - drag->start.x, c.z - drag->start.z) < .08f) {
-                chainStart = drag->start;
+                if (line || tool == Tool::Room) {
+                    hint = line ? "Click or drag a wall" : "Drag a room";
+                    scene.preview = plan;
+                }
+            } else if (line && drag && !chainStart && in.release && plan.start == plan.end) {
+                chainStart = plan.start;
                 drag.reset();
                 return;
             }
@@ -594,13 +580,13 @@ void App::pick(const Input& in) {
                     double arc = arcLength(plan);
                     std::snprintf(dims, sizeof(dims), "%.2f m arc   %d deg    ", arc, rotation >= 2 ? 180 : 90);
                 } else if (line)
-                    std::snprintf(dims, sizeof(dims), "%.2f m    ", std::hypot(dx, dz));
+                    std::snprintf(dims, sizeof(dims), "%.0f tiles   %s    ", std::max(dx, dz),
+                                  dx && dz ? "45 deg" : "");
                 else if (stretch)
-                    std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    ", dx, dz);
+                    std::snprintf(dims, sizeof(dims), "%.0f x %.0f    ", dx, dz);
                 else if (isFurniture(tool)) {
-                    auto d = objectSize(tool);
-                    float angle = rotationRadians(rotation) * 180 / pi;
-                    std::snprintf(dims, sizeof(dims), "%.2f x %.2f m    %.2f deg    ", d.x, d.z, angle);
+                    float angle = rotationRadians(plan.rotation) * 180 / pi;
+                    std::snprintf(dims, sizeof(dims), "%s   %.0f deg    ", label(tool), angle);
                 }
                 hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
             }
@@ -670,8 +656,26 @@ void App::pick(const Input& in) {
         float w = ui.width(hint, 18, Font::Bold) + 28;
         float left = std::clamp(ui.mouse.x + 17, 5.f, ui.w - w - 5);
         float top = std::max(10.f, ui.mouse.y - 42);
-        ui.fill({left, top, w, 35}, valid ? ink : berry, 13);
-        ui.text(hint, left + w / 2, top + 17, 18, paper, Font::Bold, .5f);
+        if (scene.preview && isFurniture(scene.preview->tool)) {
+            const Cell center = scene.preview->start;
+            const auto above = projectPixel(matrix, {center.x, objectSize(tool).y, center.z}, {ui.w, ui.h});
+            if (above) {
+                left = std::clamp(above->x - w / 2, 5.f, ui.w - w - 5);
+                top = above->y - 74;
+                if (top < 92) top = std::min(ui.h - 58, ui.mouse.y + 30);
+            }
+        }
+        if (scene.building && valid) {
+            Point a{left + w / 2, top + 34};
+            ui.tri(a + Point{-12, 0}, a + Point{12, 0}, a + Point{0, 15}, ink);
+            ui.fill({left - 2, top - 2, w + 4, 40}, ink, 20);
+            ui.fill({left, top, w, 35}, rgb(0xf8faff), 18);
+            ui.tri(a + Point{-10, -1}, a + Point{10, -1}, a + Point{0, 12}, rgb(0xf8faff));
+            ui.text(hint, left + w / 2, top + 17, 18, ink, Font::Bold, .5f);
+        } else {
+            ui.fill({left, top, w, 35}, valid ? ink : berry, 13);
+            ui.text(hint, left + w / 2, top + 17, 18, paper, Font::Bold, .5f);
+        }
     }
 }
 
@@ -684,7 +688,7 @@ void App::inGame(const Input& in, float dt) {
             query.clear();
             section = in.key(GLFW_KEY_F2) ? 1 : 0;
             category = firstTile = 0;
-            chooseTool(section ? Tool::Bed : Tool::Room);
+            chooseTool(section ? Tool::Sofa : Tool::Room);
         }
         if (in.key(GLFW_KEY_B)) go(screen == Screen::Live ? Screen::Build : Screen::Live);
         if (in.key(GLFW_KEY_F9)) {
@@ -705,7 +709,9 @@ void App::inGame(const Input& in, float dt) {
                     if (!movingItem) toggleMove();
                 }
             }
-            if (in.key(GLFW_KEY_M) || in.key(GLFW_KEY_G) || in.key(GLFW_KEY_H)) {
+            if (in.key(GLFW_KEY_G)) hideGrid = !hideGrid;
+            if (in.key(GLFW_KEY_F5)) quarterTiles = !quarterTiles;
+            if (in.key(GLFW_KEY_M) || in.key(GLFW_KEY_H)) {
                 cloneMode = false;
                 if (moveFrom) toggleMove();
                 if (!movingItem) toggleMove();
@@ -725,10 +731,9 @@ void App::inGame(const Input& in, float dt) {
                 toggleMove();
             }
             if (ctrl && movingItem && (in.key(GLFW_KEY_Z) || in.key(GLFW_KEY_Y))) toggleMove();
-            int step = in.shift ? 1 : 3;
-            if (in.key(GLFW_KEY_COMMA)) rotateTool(-step);
-            if (in.key(GLFW_KEY_PERIOD)) rotateTool(step);
-            if (in.key(GLFW_KEY_R)) rotateTool(in.shift ? 1 : 6);
+            if (in.key(GLFW_KEY_COMMA)) rotateTool(-3);
+            if (in.key(GLFW_KEY_PERIOD)) rotateTool(3);
+            if (in.key(GLFW_KEY_R)) rotateTool(in.shift ? 3 : 6);
             if (ctrl && in.key(GLFW_KEY_Z) && game.canUndo()) {
                 dirty |= game.undo();
                 say(game.message);
@@ -756,6 +761,19 @@ void App::inGame(const Input& in, float dt) {
         } else if ((moving && !game.moving()) || (busy && !game.busy()))
             say(game.message);
     }
+    if (screen == Screen::Build)
+        buildBar(in);
+    else
+        liveControls(in);
+    camera(in, dt);
+    if (contextTarget)
+        actionMenu(in);
+    else
+        pick(in);
+    ui.enabled = true;
+}
+
+void App::liveControls(const Input& in) {
     ui.panel({20, 16, 337, 66}, 21);
     ui.flower(54, 49, 19, jade, gold);
     ui.text(worlds[game.world].lots[game.lot].name, 85, 36, 20, ink, Font::Bold, 0, 149);
@@ -767,10 +785,7 @@ void App::inGame(const Input& in, float dt) {
     if (ui.button({ui.w - 240, 27, 94, 44}, "Live", screen == Screen::Live ? Style::Filled : Style::Plain))
         go(Screen::Live);
     if (ui.button({ui.w - 140, 27, 110, 44}, "Menu", Style::Dark)) dialog = Dialog::Pause;
-    if (screen == Screen::Build)
-        buildBar(in);
-    else
-        liveBar();
+    liveBar();
 
     float rx = ui.w - 126;
     if (screen == Screen::Live &&
@@ -794,12 +809,6 @@ void App::inGame(const Input& in, float dt) {
         }
     }
     if (ui.button({20, 97, 108, 39}, "Controls", Style::Glass, true, 17)) dialog = Dialog::Help;
-    camera(in, dt);
-    if (contextTarget)
-        actionMenu(in);
-    else
-        pick(in);
-    ui.enabled = true;
 }
 
 void App::careerPanel() {
@@ -851,8 +860,8 @@ void App::modal() {
         row(1, "Orbit / reset view", "Middle drag or Q, E / Home");
         row(2, "Live / Furnish / Build", "F1 / F2 / F3     B toggles");
         row(3, "Cutaway / move / sell / clone", "V / H / K / Ctrl+E");
-        row(4, "Free rotate / step 90 or 15", "Shift+left drag / R or Shift+R");
-        row(5, "Free placement / precision", "Alt / hold Ctrl for 10 cm");
+        row(4, "Rotate 45 or 90 degrees", "Comma or period / R");
+        row(5, "Grid lines / half or quarter tile", "G / F5");
         row(6, "Actions / queue / go now", "Click / Shift+click / right-click");
         row(7, "Pause / speed / jobs / switch", "Space / 1, 2, 3 / J / Tab");
         row(8, "Undo / redo / save / cancel", "Ctrl+Z / Ctrl+Y / Ctrl+S / Esc");

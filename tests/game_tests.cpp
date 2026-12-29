@@ -538,6 +538,100 @@ void landscaping() {
     CHECK(g.build({Tool::Tree, {3, 3}}));
 }
 
+void gridConstruction() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    g.house.metric = true;
+    auto snap = [&](Plan p) { return gridPlan(p, g.size()); };
+    auto room = snap({Tool::Room, {3.22, 3.1}, {7.45, 6.9}});
+    CHECK(room.start == Cell{3, 3} && room.end == Cell{7, 7} && g.quote(room).cost == 960);
+    CHECK(g.build(room));
+    CHECK(g.build(snap({Tool::Door, {4.85, 7}})));
+    const auto door = g.house.walls[1];
+    CHECK(door.type == Tool::Door && door.at == Cell{4, 7} && door.length == 1);
+    CHECK(g.build(snap({Tool::WallPaint, {6.3, 3}, {}, 2})));
+    CHECK(g.house.walls.front().finish == 2 && g.house.walls.front().length == 1);
+    CHECK(g.build(snap({Tool::Sell, {6.4, 3}})) && g.undo() && g.undo());
+    CHECK(g.house.walls.front().length == 4);
+    auto bed = snap({Tool::Bed, {5.09, 4.6}});
+    CHECK(bed.start == Cell{5, 4.5} && g.build(bed));
+    CHECK(centerOf(g.house.objects.front()) == bed.start);
+    auto move = gridPlan({Tool::Bed, {5.31, 4.68}, {}, 1}, g.size(), true);
+    CHECK(move.start == Cell{5.25, 4.75});
+    CHECK(g.moveFree(g.house.objects.front().at, move, true).valid);
+    CHECK(centerOf(g.house.objects.front()) == move.start);
+    CHECK(g.undo() && centerOf(g.house.objects.front()) == bed.start);
+    CHECK(g.build(snap({Tool::Lamp, {3.5, 3.5}})));
+    CHECK(!g.build(snap({Tool::Lamp, {4, 3.5}}))); // Full footprint, even for a small shade.
+    CHECK(g.build(snap({Tool::Lamp, {4.5, 3.5}})));
+    auto brush = snap({Tool::Ground, {9.7, 5.1}, {8.9, 3.01}});
+    CHECK(brush.start == Cell{8, 3} && brush.end == Cell{10, 6});
+    CHECK(g.quote(brush).cost == 6 * price(Tool::Ground));
+    CHECK(g.build(brush) && !g.quote(brush).valid);
+    CHECK(g.build(snap({Tool::Sell, {8.2, 3.2}})) && g.quote(brush).cost == price(Tool::Ground));
+    CHECK(g.build(snap({Tool::Floor, {9.2, 2.8}, {10.2, 2.8}})) && g.house.floors.size() == 2);
+    CHECK(!g.build(snap({Tool::Floor, {9.2, 2.8}})));
+    CHECK(g.build(snap({Tool::FloorPaint, {9.2, 2.8}, {10.2, 2.8}, 2})));
+    CHECK(g.build(snap({Tool::Sell, {9.7, 2.3}})) && g.house.floors.size() == 2);
+    auto pool = snap({Tool::Pool, {11.95, 4.01}});
+    CHECK(pool.start == Cell{11, 4} && pool.end == Cell{12, 5} && g.build(pool));
+    CHECK(g.house.poolAt({11, 4}));
+    CHECK(!g.groundTarget({11.9, 4.2}) && !g.groundTarget({12, 3}));
+    CHECK(g.groundTarget({7.03, 9.91}) == Cell{7.5, 9.5});
+    CHECK(g.interact(*g.groundTarget({4.1, 5.99})));
+    g.tick(5);
+    CHECK(!g.moving() && g.x == 4.5 && g.z == 5.5);
+    TestSave save;
+    CHECK(g.save(save.path) && g.load(save.path) && g.house.poolAt({11, 4}));
+}
+
+void gridDiagonals() {
+    Game g;
+    CHECK(g.buy(0, 0));
+    auto snap = [&](Plan p) { return gridPlan(p, g.size()); };
+    for (auto t : {Tool::Wall, Tool::HalfWall, Tool::Fence}) {
+        CHECK(snap({t, {1, 1}, {8, 2}}).end == Cell{8, 1});
+        CHECK(snap({t, {1, 1}, {2, 7}}).end == Cell{1, 7});
+        CHECK(snap({t, {10, 4}, {12, 8}}).end == Cell{12, 6});
+        CHECK(snap({t, {7, 8}, {3, 11}}).end == Cell{3, 12});
+    }
+    CHECK(g.build(snap({Tool::Wall, {2, 2}, {8, 2}})));
+    CHECK(g.build(snap({Tool::Wall, {2, 8}, {2, 2}})));
+    CHECK(g.build(snap({Tool::Wall, {8, 2}, {2, 8}})));
+    CHECK(!enclosedFloors(g.house).empty());
+    CHECK(!g.build(snap({Tool::Wall, {2, 8}, {8, 2}})));
+    CHECK(!g.build(snap({Tool::Chair, {5.5, 4.5}})));
+    CHECK(!g.build(snap({Tool::Wall, {2, 2}, {3, 4}, 0, 0, true, true})));
+    CHECK(!g.interact({3.5, 3.5}));
+    CHECK(!g.groundTarget({5.5, 4.5}));
+    const auto inner = g.groundTarget({5.18, 4.15}), outer = g.groundTarget({5.78, 4.75});
+    CHECK(inner && outer && inner->x + inner->z < 10 && outer->x + outer->z > 10);
+    CHECK(!g.interact(*inner) && g.interact(*outer));
+    g.tick(6);
+    CHECK(!g.moving());
+    CHECK(g.build(snap({Tool::Window, {4.8, 5.2}})) && !g.interact({3.5, 3.5}));
+    CHECK(g.undo());
+    auto door = snap({Tool::Door, {4.8, 5.2}});
+    const auto preview = wallSection(g.house.walls.back(), door);
+    CHECK(g.build(door));
+    const Wall passage = g.house.walls[2];
+    CHECK(passage.type == Tool::Door && passage.at == preview.at && passage.length == 1);
+    const Cell end = wallEnd(passage);
+    CHECK(std::abs((passage.at.x + end.x) / 2 - 4.5) < .001 &&
+          std::abs((passage.at.z + end.z) / 2 - 5.5) < .001);
+    CHECK(g.interact({3.5, 3.5}) && g.moving() && g.enqueue(*outer));
+    TestSave save;
+    Game loaded;
+    CHECK(g.save(save.path) && loaded.load(save.path) && loaded.moving() && loaded.queued() == 1);
+    for (int i = 0; i < 200 && (loaded.moving() || loaded.queued()); ++i) {
+        Cell last{loaded.x, loaded.z};
+        loaded.tick(.02);
+        for (const auto& wall : loaded.house.walls)
+            CHECK(!obstructs(wall, last, {loaded.x, loaded.z}));
+    }
+    CHECK(!loaded.moving() && loaded.queued() == 0 && Cell{loaded.x, loaded.z} == *outer);
+}
+
 void metricConstruction() {
     Game g;
     CHECK(g.buy(0, 0));
@@ -811,6 +905,8 @@ int main() {
         friendsAndActions();
         furnishedHomes();
         landscaping();
+        gridConstruction();
+        gridDiagonals();
         metricConstruction();
         metricResidents();
         precisionPicking();

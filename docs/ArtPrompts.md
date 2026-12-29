@@ -6,6 +6,22 @@ Adults have grounded proportions and expressive anime features. Use fine lashes,
 
 > Create an original pair of adult characters for a modern anime life simulation. Draw the same pair from the front, three-quarter and side views. Give them natural proportions around seven heads tall, relaxed shoulders and hands with separate fingers. Dress Flor in a fitted coral hoodie and indigo jeans. Dress Elio in a white shirt and a teal vest. Use two-tone cel shadows, tapered linework and a warm reflected light. Arrange the views on a plain warm-white background with a shared floor line. Leave space around the shoes, elbows and hair. Keep the images free of lettering, branding and scenery.
 
+## Build mode
+
+The Build interface started with an in-game view of a furnished home. The first study explored the layout. A second pass changed the palette, and a separate transparent illustration became the clickable room selector. These studies are separate from the four images in the title gallery.
+
+| Early study | Approved direction |
+| --- | --- |
+| [![Cream panels and warm trim](BuildModeStudy.png)](BuildModeStudy.png) | [![Porcelain-white panels and teal icons](BuildModeConcept.png)](BuildModeConcept.png) |
+
+Keep the center of the lot open for placement. Use softly white panels, cool blue-gray edges, deep teal icons and pale mint selection. Pair icon buttons with hover text. Reserve red for blocked placement. The concept illustrates the intended hierarchy. Use the [game controls](../README.md#controls) for actual bindings.
+
+### Cottage selector
+
+[The transparent cottage](../large_assets/images/build-cottage.png) supplies the artwork. The game draws the active outline, so the source image shows every room unselected. The roof opens construction tools. Bedrooms and bathrooms occupy the upper row, with kitchen and living room below. Keep these regions aligned with the [catalog hit areas](../src/catalog.cpp) when revising the image.
+
+To review the implementation, run the [Vulkan playthrough](Verification.md) and compare `placement.png` with the approved study. Check the tool strip, room selection, item price, placement footprint and remaining space for the house.
+
 ## Original concept art
 
 The built-in ImageGen tool made these four PNGs. The gallery on the title screen displays them. These are the generation prompts in order.

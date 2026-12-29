@@ -40,7 +40,7 @@ class App {
     Screen screen = Screen::Home;
     Dialog dialog = Dialog::None;
     bool sound = true, typing = false, selectName = false, dirty = false, overwrite = false;
-    bool hideGrid = true, collapsed = false, cloneMode = false, searching = false;
+    bool hideGrid = false, quarterTiles = false, collapsed = false, cloneMode = false, searching = false;
     std::optional<Cell> chainStart, contextTarget;
     Point actionCenter{}, pickupPoint{};
     bool pickingUp = false;
@@ -66,6 +66,7 @@ class App {
     SceneOptions scene;
 
     bool playing() const { return screen == Screen::Build || screen == Screen::Live; }
+    static std::string cash(int amount);
     void say(std::string value);
     void play(const char* soundName);
     void go(Screen to);
@@ -77,6 +78,7 @@ class App {
     void moveIn(bool furnished);
     void inGame(const Input&, float dt);
     void buildBar(const Input& in);
+    void liveControls(const Input& in);
     void itemPreview(Tool type, Rect rect);
     void chooseTool(Tool type);
     void portrait(const Character& person, float x, float y, float radius);

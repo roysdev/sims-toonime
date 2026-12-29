@@ -33,7 +33,7 @@ Use restrained bloom around bright sources and fine, distance-fading outlines. K
 
 ## Phase 7 · A camera that can enter the home
 
-The [camera](../src/app.cpp) uses perspective in Live and Build. T switches to orthographic drafting. The grid starts hidden.
+The [camera](../src/app.cpp) uses perspective in Live and Build. T switches to orthographic drafting. Build shows the grid by default. G hides the lines while keeping placement snapped.
 
 - Make perspective the default in Live and Build. Support low indoor views, continuous orbit, cursor-centered zoom and smooth follow. Keep an optional orthographic overhead drafting view with a return to the previous camera.
 - Share projection and picking math across the game and [playthrough](../tests/playthrough.cpp). Divide projected points by clip-space W and construct rays from unprojected near and far points. Account for the catalog covering part of the view.
@@ -94,14 +94,14 @@ Flor and Elio use [UE5 mannequin profiles](Characters.md), fitted to the front a
 
 **Combined review** — Play the garden-to-kitchen scene in real time. Show Flor's face close up, her seated pose, the furnished room and the whole garden. Repeat at dusk, then save and reload. Resolve any mismatch between resident scale, furniture, lighting and foliage here before expanding production.
 
-## Phase 12 · Free building and movement
+## Phase 12 · Grid building and movement
 
-- Keep continuous positions. Replace the existing 24 furniture angles with free drag rotation and optional stepped shortcuts. Show temporary alignment guides, measurements and live prices. Make the grid an explicit drafting aid.
+- Preserve world coordinates in old saves. Snap new walls to whole tiles, objects to half or quarter tiles, and rotation to 45° increments. Use the [Build mode concept](BuildModeConcept.png) for the toolbar, room selector and placement feedback.
 - Add editable wall endpoints, room resize handles, connected angled walls, rounded rooms and floor fill for closed outlines. Preserve attached doors and windows. Preview shared-wall cost differences and reject invalid edits without charging the household.
-- Update the [layout and collision rules](../src/layout.cpp), placement preview, reach points, routing and undo together. Retain internal navigation sampling where it works. Preserve exact clicked destinations and smooth the route through rotated furniture.
-- Rebuild the starter cottage with off-axis furniture, believable clearances and continuous flooring so the first furnished home demonstrates the freedom available.
+- Keep [placement and collision](../src/layout.cpp), previews, reach points, routing and undo consistent. Select the center of the clicked tile or a clear cell on the same side of an obstruction. Smooth the route through rotated furniture.
+- Align starter cottage furniture with the grid and leave clear walking routes.
 
-**Review** — Draw a 4.2 × 3.6 m room for the existing $936, move a connected wall, fit a door and rotate a chair to 23°. Walk through the door and sit. Verify undo, redo, insufficient funds, save and reload. Check that a path laid across the lawn still excludes grass.
+**Review** — Draw a 4 × 4 room for $960, move a connected wall, fit a door and rotate a chair to 45°. Walk through the door and sit. Verify undo, redo, insufficient funds, save and reload. Check that a path laid across the lawn still excludes grass.
 
 ## Phase 13 · Replace the cast, catalog and neighborhoods
 

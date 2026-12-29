@@ -11,11 +11,11 @@ The first release targets a complete first day. A player can create a household,
 | 1. Presentation | Original concept gallery, C++20 application, Vulkan cel shading, interface, sound effects and pause menu | Launch, view all four gallery images, change the sound setting and return |
 | 2. Residents | One to four adults, two base models, frame, face, hairstyle, wardrobe, colors, traits, portrait thumbnails and zoom | Change a look, add an adult, switch between residents and inspect the live models |
 | 3. Land | Three original worlds and nine selectable lots. Land and optional furnishings debit one shared $20,000 balance | Buy empty Shell Lane for $1,800 and verify $18,200 remains |
-| 4. Construction | Gridless rooms, straight and curved walls, half walls, openings, floors, surface finishes, pools, fences, 16 objects, catalog and edit history | Draw a 4.2 × 3.6 m room for $936, add a door and rotate a bed. Undo the whole sequence and check the balance |
+| 4. Construction | Grid rooms, straight, diagonal and curved walls, half walls, openings, floors, finishes, pools, fences, furniture, catalog and edit history | Draw a 4 × 4 room for $960, add a door and rotate a bed. Undo the whole sequence and check the balance |
 | 5. Live mode | Select residents, walk through openings, use objects, queue and cancel tasks, manage six needs, enable automatic care, chat and tell jokes | Eat a meal, sleep, have a conversation and verify that friendship increases |
 | 6. Economy and return | Three careers, individual shifts, two promotions, shared spending, manual save and Continue | Complete an Illustrator shift for $360. Save and load. Verify the balance, layout and household |
 
-The simulation tests are in `tests/game_tests.cpp`. The in-engine playthrough is in `tests/playthrough.cpp`. Screenshots from that test come from the swapchain. The separate PNGs under `large_assets/images` are concept illustrations.
+The simulation tests are in `tests/game_tests.cpp`. The in-engine playthrough is in `tests/playthrough.cpp`. Screenshots from that test come from the swapchain. The [art guide](ArtPrompts.md) distinguishes concept illustrations from the interactive cottage selector.
 
 ## Reference mapping
 
@@ -29,7 +29,7 @@ The local Stories Engine checkout and its AniHito project supplied interaction a
 | `Runtime/src/RuntimeApp.cpp` and `Engine/buildtools/src/BuildModeController*.cpp` | Mouse gestures, camera, keyboard tools, geometry edits and history |
 | `Docs/BuildModeStructuralEconomy.md` | Length pricing, shared walls, automatic room floors |
 
-Key decisions include one metre per world unit, continuous object centers, free furniture rotation to hundredths of a degree, and optional snapping. Room costs include the enclosed floor. Arc previews use true arc length for pricing and short segments for rendering and collision. Live mode uses left-click action choices, a right-click immediate order and Shift to queue. One shared active property keeps the initial save small.
+The [Build mode concept](BuildModeConcept.png) guides the icon toolbar, cottage filters and catalog. Grid input uses one-metre tiles, half- or quarter-tile object positions and 45° turns. Existing world-space saves keep their original geometry. Room costs include the enclosed floor. Arc previews use true arc length for pricing and short segments for rendering and collision. In Live mode a click targets a tile, right-click acts immediately and Shift queues. A* searches eight neighbors on a quarter-metre grid and clear walking segments allow smooth motion. Automatic care ranks reachable items in one search.
 
 ## Visual overhaul and construction
 
@@ -40,7 +40,7 @@ Key decisions include one metre per world unit, continuous object centers, free 
 | 9. Furnished room | Inspect believable furniture construction, painted textures, real scale and interaction points at close range. |
 | 10. Trees and grass | Use NPR Game Engine's tree and grass shaders, canopy construction, ground color and shared wind. |
 | 11. Meshy resident | Follow one rigged adult from the garden into the house. Review the combined result before expanding production. |
-| 12. Free building | Rotate freely, edit connected walls, resize rooms and use a home built at arbitrary angles. |
+| 12. Grid building | Rotate in 45° steps, edit connected walls, resize rooms and load homes built at arbitrary angles. |
 | 13. Full conversion | Replace the default cast and catalog, preserve customization and update all three neighborhoods. |
 | 14. Verification | Check older saves, four residents, rendering cost and an offline installation. |
 

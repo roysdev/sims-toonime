@@ -124,7 +124,7 @@ struct Plan {
     int rotation = 0;
     int side = 0; // -Z, +X, +Z, -X. Wall drag follows the starting edge.
     bool free = false;
-    bool editCorner = false, rotateDrag = false;
+    bool editCorner = false, rotateDrag = false, onGrid = false;
 };
 std::vector<Wall> edges(const Plan& plan);
 struct Quote {
@@ -217,6 +217,7 @@ class Game : public Resident {
     bool canUndo() const { return !past.empty(); }
     bool canRedo() const { return !future.empty(); }
     bool interact(Cell c); // Walk or use an object from a reachable adjacent cell
+    std::optional<Cell> groundTarget(Cell point) const;
     const Object* activeObject(int i) const;
     const Object* activeObject() const { return activeObject(focus); }
     bool workedToday() const { return lastShift == day; }

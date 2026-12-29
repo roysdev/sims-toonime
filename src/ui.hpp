@@ -44,6 +44,7 @@ struct UI {
     void flower(float x, float y, float radius, Color petals = white, Color middle = gold);
     void icon(Tool tool, float x, float y, Color color);
     void image(int slot, Rect r, float radius = 0, float start = 0, float end = 1);
+    void cottage(Rect r);
     float width(std::string_view value, float size, Font face = Font::Body) const;
     void text(std::string_view value, float x, float centerY, float size, Color color = ink,
               Font face = Font::Body, float align = 0, float maxWidth = 10000);
@@ -60,6 +61,7 @@ struct UI {
     };
     std::array<Typeface, 3> faces;
     std::array<float, Renderer::textureSlots> aspects{};
+    Point galleryUV{}, cottageUV{};
     void surface(Rect r, float radius, Color color, int texture = 0, Point uv = {}, Point uvEnd = {1, 1});
 };
 } // namespace toon

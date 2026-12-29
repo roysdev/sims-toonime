@@ -1,11 +1,12 @@
 # Daybloom verification
 
-The Windows x64 Release build passed the household tests and the installed Vulkan playthrough. The playthrough produces 64 screenshots. It uses packaged models, textures and compiled shaders. Meshy, Python and the reference repositories are only needed for authoring or optional checks.
+The Windows x64 Release build passed the household tests and the installed Vulkan playthrough. The playthrough uses packaged models, textures and compiled shaders. Meshy, Python and the reference repositories are only needed for authoring or optional checks.
 
 ## What was checked
 
 - Create a household and view both rigs from the front, side and back. Compare the face close-ups, haircut, fabric recoloring, walking, conversation, seated poses and sleep. Both residents started all 16 object interactions. The automated checks confirm valid positions. Hand and clothing contact still need visual judgment.
-- Build a 4.2 × 3.6 m room for $936. Drag a corner, undo, fit openings and freely turn an object to 23°. Check price, affordability, connectivity, seated use, undo, redo and reload. Angled and curved fills follow joined wall endpoints. Crossing segments without a joint do not create a new corner. Rectangular roof generation and finish painting have more limited shape support.
+- Draw a 4 × 4 room for $960 with grid lines hidden. Resize it, undo, fit openings and draw a 45° wall. Test half- and quarter-tile furniture, 45° rotation, individual brush tiles, price, undo, redo and reload. Test a diagonal window blocking movement and a diagonal door admitting a resident. Angled and curved fills follow joined wall endpoints. Crossing segments without a joint do not create a new corner. Rectangular roof generation and finish painting have more limited shape support.
+- Select a cottage room, page through the catalog, save a favorite, search, collapse and reopen. Check the selected card, placement footprint and compact toolbar. Use the playthrough's `placement.png` to review the [concept](BuildModeConcept.png) against the rendered game.
 - Read save versions 1 through 6, check an invalid asset identifier and resume an active task. In the installed game, open a version 5 household, use the fridge, add a chair, advance a day and reload version 7. The editor writes stable identifiers for objects, actions and the resident body. Old appearance fields are preserved.
 - Check the missing-model fallback, small and large lots, all three districts, daylight, golden hour, dusk and night. The toon shading and vegetation adapt the local renderer references to Daybloom. Exact visual equivalence to the other engines was not measured.
 

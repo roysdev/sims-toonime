@@ -66,10 +66,11 @@ struct OrientedBox {
         return {dot(v, right), dot(v, front)};
     }
 };
-OrientedBox oriented(const Object& o) {
+OrientedBox oriented(const Object& o, bool onGrid = false) {
     const Cell right = rightAxis(o.rotation);
     const auto size = objectSize(o.type);
-    return {centerOf(o), right, {-right.z, right.x}, {size.x * .5f, size.z * .5f}};
+    const Cell span = onGrid ? placementSize(o.type) : Cell{size.x, size.z};
+    return {centerOf(o), right, {-right.z, right.x}, span * .5f};
 }
 OrientedBox oriented(Box b) {
     return {(b.lo + b.hi) * .5f, {1, 0}, {0, 1}, (b.hi - b.lo) * .5f};
@@ -97,9 +98,9 @@ bool intersects(const OrientedBox& box, Cell a, Cell b, float inset = 0) {
     };
     return clip(start.x, end.x - start.x, box.half.x) && clip(start.z, end.z - start.z, box.half.z);
 }
-Box bounds(const Object& obj) {
-    Cell h = dimensions(obj.type, obj.rotation) * .5f, center = centerOf(obj);
-    return {center - h, center + h};
+Box bounds(const OrientedBox& obj) {
+    Cell h{obj.radius({1, 0}), obj.radius({0, 1})};
+    return {obj.center - h, obj.center + h};
 }
 Box bounds(const Region& region) {
     return {region.at, region.at + Cell{region.width, region.depth}};
@@ -259,6 +260,70 @@ int rotateBy(int rotation, int steps) {
     const int index = (stepIndex(rotation) + steps % 24 + 24) % 24;
     return index % 6 == 0 ? index / 6 : 4 + (index / 6) * 5 + index % 6 - 1;
 }
+int gridRotation(float radians) {
+    return rotateBy(0, 3 * int(std::round(radians * 4 / std::numbers::pi_v<float>)));
+}
+
+Plan gridPlan(Plan p, int lotSize, bool quarterTiles) {
+    p.free = true; // Store corners and object centers in world space, including diagonal runs.
+    p.onGrid = true;
+    auto snap = [](Cell c, float subdivisions = 1.f) {
+        return Cell{std::round(c.x * subdivisions) / subdivisions,
+                    std::round(c.z * subdivisions) / subdivisions};
+    };
+    if (p.editCorner) {
+        p.end = snap(p.end);
+    } else if (isFurniture(p.tool)) {
+        p.rotation = gridRotation(rotationRadians(p.rotation));
+        p.start = p.end = snap(p.start, quarterTiles ? 4.f : 2.f);
+    } else if (p.tool == Tool::Floor || p.tool == Tool::FloorPaint || p.tool == Tool::Pool ||
+               p.tool == Tool::Ground) {
+        // A brush covers both endpoint tiles, even for a single click or reverse drag.
+        auto tile = [lotSize](float v) { return std::clamp(std::floor(v), 0.f, float(lotSize - 1)); };
+        const Cell a = p.start, b = p.end;
+        p.start = {tile(std::min(a.x, b.x)), tile(std::min(a.z, b.z))};
+        p.end = {tile(std::max(a.x, b.x)) + 1, tile(std::max(a.z, b.z)) + 1};
+    } else if (p.tool == Tool::Room || p.tool == Tool::Curve) {
+        p.start = snap(p.start);
+        p.end = snap(p.end);
+    } else if (p.tool == Tool::Wall || p.tool == Tool::HalfWall || p.tool == Tool::Fence) {
+        p.start = snap(p.start);
+        const Cell d = snap(p.end) - p.start;
+        const float x = std::abs(d.x), z = std::abs(d.z);
+        // Project onto the closest of the eight directions. Bound both axes together
+        // so a diagonal ending at the property line stays exactly 45 degrees.
+        if (std::min(x, z) <= std::max(x, z) * (std::numbers::sqrt2_v<float> - 1)) {
+            p.end = p.start + (x > z ? Cell{d.x, 0} : Cell{0, d.z});
+        } else {
+            float n = std::min({std::round((x + z) * .5f), d.x < 0 ? p.start.x : lotSize - p.start.x,
+                                d.z < 0 ? p.start.z : lotSize - p.start.z});
+            p.end = p.start + Cell{std::copysign(n, d.x), std::copysign(n, d.z)};
+        }
+    }
+    return p;
+}
+
+// Use a common span for the ghost and the committed edit. A diagonal cell is
+// sqrt(2) metres long. Openings are centered in it and keep their one-metre width.
+Wall wallSection(const Wall& w, const Plan& p) {
+    Wall part = w;
+    const bool opening = p.tool == Tool::Window || p.tool == Tool::Door;
+    if (!opening && (!p.onGrid || w.type == Tool::Door || w.type == Tool::Window)) return w;
+    const auto dir = axis(w);
+    const float dx = std::abs(dir.x), dz = std::abs(dir.z);
+    float center = dot(p.start - w.at, dir);
+    const bool diagonal = std::abs(dx - dz) < epsilon;
+    const float step = diagonal ? std::numbers::sqrt2_v<float> : 1.f;
+    if (p.onGrid && (diagonal || std::min(dx, dz) < epsilon)) {
+        // Anchor to world grid lines even after a door divides a longer run.
+        float base = dx > dz ? w.at.x / dir.x : w.at.z / dir.z;
+        center = (std::floor((base + center) / step) + .5f) * step - base;
+    } else if (!opening)
+        return w;
+    part.length = std::min(w.length, opening ? 1.f : step);
+    part.at = w.at + dir * std::clamp(center - part.length * .5f, 0.f, w.length - part.length);
+    return part;
+}
 Cell footprint(Tool type, int rotation) {
     // Keep legacy anchors independent of trigonometric roundoff across platforms.
     const int nearestQuarter = rotation >= 100 ? (rotation - 100 + 4500) / 9000 : (stepIndex(rotation) + 3) / 6;
@@ -271,6 +336,10 @@ Cell dimensions(Tool type, int rotation) {
     const Cell right = rightAxis(rotation);
     const float c = std::abs(right.x), s = std::abs(right.z);
     return {d.x * c + d.z * s, d.z * c + d.x * s};
+}
+Cell placementSize(Tool type) {
+    const auto size = objectSize(type);
+    return {std::ceil(size.x), std::ceil(size.z)};
 }
 Cell centerOf(const Object& obj) {
     return obj.at + footprint(obj.type, obj.rotation) * .5f;
@@ -289,13 +358,15 @@ bool contains(const Object& obj, Cell point) {
 bool furnitureOverlap(const Object& a, const Object& b) {
     return overlaps(oriented(a), oriented(b));
 }
-bool poolOverlap(const House& house, const Object& item) {
-    const auto obj = oriented(item);
+static bool poolOverlap(const House& house, const OrientedBox& obj) {
     for (const auto& r : house.regions)
         if (r.type == Tool::Pool && overlaps(obj, oriented(bounds(r)))) return true;
     for (const auto& s : house.surfaces)
         if (s.type == Tool::Pool && overlaps(obj, oriented(Box{s.at, s.at + Cell{1, 1}}))) return true;
     return false;
+}
+bool poolOverlap(const House& house, const Object& item) {
+    return poolOverlap(house, oriented(item));
 }
 bool obstructs(const Object& item, Cell a, Cell b) {
     return intersects(oriented(item), a, b);
@@ -310,7 +381,12 @@ bool obstructs(const Wall& wall, Cell a, Cell b) {
     if (wall.type == Tool::Door) return false;
     auto d = axis(wall), v = b - a;
     float denom = cross(v, d);
-    if (std::abs(denom) < 1e-7f) return std::min(distanceTo(a, wall), distanceTo(b, wall)) < .045f;
+    if (std::abs(denom) < 1e-6f) {
+        // Both ends can be outside a short wall while the segment runs along it.
+        if (std::abs(cross(a - wall.at, d)) >= .045f) return false;
+        float first = dot(a - wall.at, d), last = dot(b - wall.at, d);
+        return std::max(first, last) >= -epsilon && std::min(first, last) <= wall.length + epsilon;
+    }
     float t = cross(wall.at - a, d) / denom, s = cross(wall.at - a, v) / denom;
     return t >= -epsilon && t <= 1 + epsilon && s >= -epsilon && s <= wall.length + epsilon;
 }
@@ -434,6 +510,38 @@ std::vector<FloorStrip> enclosedFloors(const House& house) {
     return strips;
 }
 namespace {
+// Keep new brush strokes independently editable by tile. Rooms and older
+// free-sized surfaces retain their original geometry and resize handles.
+Quote paintTiles(House& h, Box area, Tool tool, int finish) {
+    int changed = 0;
+    for (int x = int(area.lo.x); x < area.hi.x; ++x) {
+        for (int z = int(area.lo.z); z < area.hi.z; ++z) {
+            const Cell tile{x, z};
+            if (tool == Tool::Floor) {
+                if (supported(h, {tile, tile + Cell{1, 1}})) continue;
+                h.floors.push_back(tile);
+            } else if (tool == Tool::Pool) {
+                h.surfaces.push_back({tile, tool, finish});
+            } else {
+                auto existing = std::find_if(h.regions.rbegin(), h.regions.rend(), [&](const Region& r) {
+                    return r.type == tool && contains(r, tile + Cell{.5, .5});
+                });
+                if (existing != h.regions.rend() && existing->at == tile && existing->width == 1 &&
+                    existing->depth == 1) {
+                    if (existing->finish == finish) continue;
+                    existing->finish = finish;
+                } else {
+                    h.regions.push_back({tile, 1, 1, tool, finish});
+                }
+            }
+            ++changed;
+        }
+    }
+    if (h.regions.size() > 4096) return invalid("Surface limit reached.");
+    if (!changed) return invalid("Already applied.");
+    return {true, changed * price(tool), {}};
+}
+
 Quote moveCorner(const Game& game, const Plan& p, House& h) {
     Cell delta = p.end - p.start;
     if (length(delta) < epsilon) return invalid("Drag a wall endpoint.");
@@ -502,6 +610,8 @@ Quote moveCorner(const Game& game, const Plan& p, House& h) {
             return invalid("Leave room for connected walls and openings.");
         if (!validPoint(a, game.size()) || !validPoint(b, game.size()))
             return invalid("Keep the wall inside the lot.");
+        if (p.onGrid && !near(d.x, 0) && !near(d.z, 0) && !near(std::abs(d.x), std::abs(d.z)))
+            return invalid("Align connected walls straight or at 45 degrees.");
         if ((w.type == Tool::Window || w.type == Tool::Door) && !near(length(d), w.length))
             return invalid("Opening blocked.");
         w.at = a;
@@ -509,7 +619,8 @@ Quote moveCorner(const Game& game, const Plan& p, House& h) {
         w.angle = std::atan2(d.z, d.x);
         w.alongX = true;
         for (auto& obj : h.objects)
-            if (intersects(oriented(obj), a, b, epsilon)) return invalid("Furniture blocks this wall.");
+            if (intersects(oriented(obj, p.onGrid), a, b, epsilon))
+                return invalid("Furniture blocks this wall.");
         for (auto& r : h.regions)
             if (r.type == Tool::Pool && cuts(bounds(r), w)) return invalid("Pool in the way.");
         for (auto& s : h.surfaces)
@@ -541,6 +652,19 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
     Cell a = p.start, b = p.end;
     auto t = p.tool;
     if (p.editCorner && p.tool == Tool::Wall) return moveCorner(game, p, house);
+    auto splitWall = [&](auto it) {
+        const auto index = it - house.walls.begin();
+        const Wall old = *it, part = wallSection(old, p);
+        *it = part;
+        Wall remainder = old;
+        if (old.type == Tool::Door || old.type == Tool::Window) remainder.type = Tool::Wall;
+        remainder.length = length(part.at - old.at);
+        if (remainder.length > epsilon) house.walls.push_back(remainder);
+        remainder.at = wallEnd(part);
+        remainder.length = length(wallEnd(old) - remainder.at);
+        if (remainder.length > epsilon) house.walls.push_back(remainder);
+        return house.walls.begin() + index;
+    };
     if (t == Tool::Sell) {
         for (auto it = house.objects.begin(); it != house.objects.end(); ++it)
             if (contains(*it, a)) {
@@ -553,15 +677,18 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
             if (wall->type == Tool::Door || wall->type == Tool::Window)
                 wall->type = Tool::Wall;
             else
-                house.walls.erase(wall);
+                house.walls.erase(splitWall(wall));
             return {true, 0, {}};
         }
+        Cell tile{std::floor(a.x), std::floor(a.z)};
+        if (p.onGrid &&
+            std::erase_if(house.surfaces, [&](auto& s) { return s.at == tile && s.type == Tool::Pool; }))
+            return {true, 0, {}};
         for (auto it = house.regions.rbegin(); it != house.regions.rend(); ++it)
-            if (contains(*it, a)) {
+            if (contains(*it, a) && (!p.onGrid || (a.x < it->at.x + it->width && a.z < it->at.z + it->depth))) {
                 house.regions.erase(std::next(it).base());
                 return {true, 0, {}};
             }
-        Cell tile{std::floor(a.x), std::floor(a.z)};
         if (std::erase_if(house.surfaces, [&](auto& s) { return s.at == tile; }) ||
             std::erase(house.floors, tile))
             return {true, 0, {}};
@@ -569,18 +696,19 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
     }
     if (isFurniture(t)) {
         Object obj{a - footprint(t, p.rotation) * .5f, t, p.rotation};
-        Box box = bounds(obj);
+        const auto shape = oriented(obj, p.onGrid);
+        Box box = bounds(shape);
         if (!validPoint(box.lo, n) || !validPoint(box.hi, n)) return invalid("Item extends past the property.");
         for (int i = 0; i < game.count(); ++i) {
             const auto& resident = game.member(i);
-            if (contains(obj, {resident.x, resident.z})) return invalid("Move your resident first.");
+            if (intersects(shape, {resident.x, resident.z}, {resident.x, resident.z}))
+                return invalid("Move your resident first.");
         }
-        if (poolOverlap(house, obj)) return invalid("Pool in the way.");
+        if (poolOverlap(house, shape)) return invalid("Pool in the way.");
         for (auto& other : house.objects)
-            if (furnitureOverlap(obj, other)) return invalid("That spot is occupied.");
+            if (overlaps(shape, oriented(other, p.onGrid))) return invalid("That spot is occupied.");
         for (auto& w : house.walls)
-            if (intersects(oriented(obj), w.at, wallEnd(w), epsilon))
-                return invalid("A wall blocks this item.");
+            if (intersects(shape, w.at, wallEnd(w), epsilon)) return invalid("A wall blocks this item.");
         if (house.objects.size() >= 2048) return invalid("Furniture limit reached.");
         house.objects.push_back(obj);
         return {true, price(t), {}};
@@ -590,24 +718,14 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
         if (it == house.walls.end()) return invalid("Point at the base of a wall.");
         if (t == Tool::WallPaint) {
             if (it->finish == p.rotation) return invalid("Already painted.");
+            it = splitWall(it);
             it->finish = p.rotation;
             return {true, int(std::ceil(price(t) * it->length)), {}};
         }
         if (it->type == Tool::HalfWall || it->type == Tool::Fence || it->length < .999f)
             return invalid("Choose a full wall at least 1 m long.");
         if (it->type == t) return invalid("Already installed.");
-        Wall old = *it;
-        Cell dir = axis(old);
-        float from = std::clamp(dot(a - old.at, dir) - .5f, 0.f, std::max(0.f, old.length - 1));
-        it->type = t;
-        it->at = old.at + dir * from;
-        it->length = 1;
-        if (from > epsilon)
-            house.walls.push_back({old.at, old.alongX, Tool::Wall, old.finish, from, old.angle});
-        float tail = old.length - from - 1;
-        if (tail > epsilon)
-            house.walls.push_back(
-                {old.at + dir * (from + 1), old.alongX, Tool::Wall, old.finish, tail, old.angle});
+        splitWall(it)->type = t;
         return {true, price(t), {}};
     }
     float width = std::abs(a.x - b.x), depth = std::abs(a.z - b.z);
@@ -619,14 +737,14 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
         if (width < minimum || depth < minimum)
             return invalid(t == Tool::Room ? "Drag at least 1 m each way." : "Drag to draw the area.");
         if (poolOverlap(house, area)) return invalid("Remove the pool first.");
-        if (house.regions.size() >= 1024) return invalid("Surface limit reached.");
+        if (house.regions.size() >= 4096) return invalid("Surface limit reached.");
         if (t == Tool::FloorPaint && !supported(house, area)) return invalid("Paint within an existing floor.");
         if (t == Tool::Pool) {
             for (auto& strip : enclosedFloors(house))
                 if (strip.includes((area.lo + area.hi) * .5f)) return invalid("Build pools outside.");
             if (occupied(game, area)) return invalid("Move your resident first.");
             for (auto& obj : house.objects)
-                if (overlaps(oriented(obj), oriented(area))) return invalid("Clear the pool area.");
+                if (overlaps(oriented(obj, p.onGrid), oriented(area))) return invalid("Clear the pool area.");
             for (auto& w : house.walls)
                 if (cuts(area, w)) return invalid("A wall is in the way.");
             for (auto& r : house.regions)
@@ -635,6 +753,7 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
             for (auto pos : house.floors)
                 if (overlaps({pos, pos + Cell{1, 1}}, area)) return invalid("Remove flooring first.");
         }
+        if (p.onGrid && t != Tool::Room) return paintTiles(house, area, t, p.rotation);
         if (t != Tool::Room) cost = int(std::ceil(price(t) * width * depth));
         if (t != Tool::Room || !supported(house, area)) house.regions.push_back(patch);
     }
@@ -648,7 +767,7 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
         if (!curved && w.length < .1f) return invalid("Drag to draw a wall.");
         if (!validPoint(w.at, n) || !validPoint(wallEnd(w), n)) return invalid("Keep the wall inside the lot.");
         for (auto& obj : house.objects)
-            if (intersects(oriented(obj), w.at, wallEnd(w), epsilon))
+            if (intersects(oriented(obj, p.onGrid), w.at, wallEnd(w), epsilon))
                 return invalid("Furniture blocks this wall.");
         for (auto& r : house.regions)
             if (r.type == Tool::Pool && cuts(bounds(r), w)) return invalid("Pool in the way.");

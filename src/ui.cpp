@@ -68,7 +68,26 @@ void UI::init(Renderer& renderer, const fs::path& images) {
             stbi_load(path.string().c_str(), &x, &y, nullptr, 4), stbi_image_free);
         if (!img) throw std::runtime_error("Cannot open " + path.string());
         aspects[slot] = float(x) / y;
-        renderer.upload(slot++, x, y, img.get());
+        if (slot == 7) {
+            // Pack the two UI-only illustrations together to stay within the original
+            // sixteen fragment samplers, including the three scene attachments.
+            const auto cottage = images / "build-cottage.png";
+            int w, h;
+            std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> art(
+                stbi_load(cottage.string().c_str(), &w, &h, nullptr, 4), stbi_image_free);
+            if (!art) throw std::runtime_error("Cannot open " + cottage.string());
+            const int stride = std::max(x, w), height = y + 4 + h;
+            std::vector<unsigned char> sheet(stride * height * 4);
+            for (int row = 0; row < y; ++row)
+                std::copy_n(img.get() + row * x * 4, x * 4, sheet.data() + row * stride * 4);
+            for (int row = 0; row < h; ++row)
+                std::copy_n(art.get() + row * w * 4, w * 4, sheet.data() + (row + y + 4) * stride * 4);
+            galleryUV = {float(x) / stride, float(y) / height};
+            cottageUV = {float(w) / stride, float(h) / height};
+            renderer.upload(slot, stride, height, sheet.data());
+        } else
+            renderer.upload(slot, x, y, img.get());
+        ++slot;
     }
 }
 
@@ -142,7 +161,12 @@ void UI::image(int slot, Rect r, float radius, float start, float end) {
     float target = r.w / r.h;
     float dx = std::min(1.f, target / aspect) * .5f * (end - start);
     float dy = std::min(1.f, aspect / target) * .5f;
-    surface(r, radius, white, slot, {(start + end) * .5f - dx, .5f - dy}, {(start + end) * .5f + dx, .5f + dy});
+    const Point span = slot == 7 ? galleryUV : Point{1, 1};
+    surface(r, radius, white, slot, span * Point{(start + end) * .5f - dx, .5f - dy},
+            span * Point{(start + end) * .5f + dx, .5f + dy});
+}
+void UI::cottage(Rect r) {
+    surface(r, 0, white, 7, {0, 1 - cottageUV.y}, {cottageUV.x, 1});
 }
 float UI::width(std::string_view s, float size, Font face) const {
     float advance = 0;

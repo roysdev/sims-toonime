@@ -207,12 +207,15 @@ bool clearWalk(const House& house, Cell a, Cell b) {
         if (s.type == Tool::Pool && obstructs(Region{s.at, 1, 1, s.type, s.finish}, a, b)) return false;
     return true;
 }
-bool inReach(const House& house, Cell here, const Object& item) {
+float approachDistance(Cell here, const Object& item) {
     const Cell local = toObjectLocal(item, here);
     const auto dim = objectSize(item.type);
     const Cell closest{std::clamp(local.x, -dim.x * .5f, dim.x * .5f),
                        std::clamp(local.z, -dim.z * .5f, dim.z * .5f)};
-    return separation(local, closest) <= .62f && clearLine(house, here, centerOf(item));
+    return std::max(0.f, separation(local, closest) - .62f);
+}
+bool inReach(const House& house, Cell here, const Object& item) {
+    return approachDistance(here, item) == 0 && clearLine(house, here, centerOf(item));
 }
 bool canTalk(const House& house, const Resident& a, const Resident& b) {
     if (!house.metric) return adjacentTo(house, a.cell(), {b.cell(), Tool::Count, 0});
@@ -717,20 +720,6 @@ Quote Game::evaluateStarter(House& next, bool furnished) const {
         preview.house = std::move(step);
     }
     if (funds < cost) return {false, cost, "Not enough household funds."};
-    if (house.metric && furnished) {
-        // Offset the dining chair and lamp within their existing clearances.
-        preview.house.metric = true;
-        for (auto type : {Tool::Chair, Tool::Lamp}) {
-            auto it = std::find_if(preview.house.objects.begin(), preview.house.objects.end(),
-                                   [&](auto& o) { return o.type == type; });
-            if (it == preview.house.objects.end()) continue;
-            auto c = centerOf(*it);
-            c.x += .035f;
-            preview.moveFree(
-                it->at, {type, c, c, rotationFromRadians(type == Tool::Chair ? .40142573f : -.17f), 0, true},
-                true);
-        }
-    }
     next = std::move(preview.house);
     next.metric = house.metric;
     return {true, cost, {}};
@@ -875,8 +864,31 @@ void Resident::interrupt() {
     joking = false;
 }
 
-// A manual goal stops the search at its first reachable approach. Autonomy performs
-// one flood fill for the entire lot and ranks only items it can actually reach.
+std::optional<Cell> Game::groundTarget(Cell point) const {
+    if (!inside(point, size())) return std::nullopt;
+    const Cell tile{std::floor(point.x), std::floor(point.z)};
+    if (!house.metric) return tile;
+    // Keep a click on one side of a diagonal wall on that side. A partially
+    // occupied tile may still have a usable quarter-tile walking cell.
+    auto usable = [&](Cell p) { return vacant(house, p) && clearWalk(house, point, p); };
+    const Cell center{tile.x + .5f, tile.z + .5f};
+    if (usable(center)) return center;
+    std::optional<Cell> nearest;
+    float best = 2.f;
+    for (int dz = 0; dz < 4; ++dz)
+        for (int dx = 0; dx < 4; ++dx) {
+            const Cell p{tile.x + (dx + .5f) * .25f, tile.z + (dz + .5f) * .25f};
+            const float d = separation(point, p);
+            if (d < best && usable(p)) {
+                best = d;
+                nearest = p;
+            }
+        }
+    return nearest;
+}
+
+// A* to a clicked destination or reachable interaction position. Auto care has
+// no fixed target, so the same search uses zero heuristic and ranks reachable items.
 bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke) {
     const Object* item = goal && partnerIndex < 0 ? house.objectAt(*goal) : nullptr;
     if (item && reserved(item->at)) return false;
@@ -887,8 +899,8 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
             if (i != focus && member(i).partner == partnerIndex) return false;
         goal = Cell{other.x, other.z};
     }
-    // Sample only the walking graph at quarter-metre intervals. Object coordinates,
-    // walls, the resident's origin and the requested destination remain continuous.
+    // Four walking cells per tile along each axis. Keep the exact origin for
+    // interrupted walks, and exact endpoints for queued orders in existing saves.
     const int width = size() * 4;
     const Cell origin{x, z};
     const int first = int(z * 4) * width + int(x * 4);
@@ -908,15 +920,26 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
     };
     const bool walk = goal && !item && partnerIndex < 0;
     if (walk && (!inside(*goal, size()) || !available(*goal) || !vacant(house, *goal))) return false;
+    const auto heuristic = [&](Cell p) {
+        if (!goal) return 0.f;
+        if (item) return approachDistance(p, *item);
+        return std::max(0.f, separation(p, *goal) - (walk ? .38f : 1.45f));
+    };
     std::vector<int> previous(width * width, -1);
+    std::vector<float> cost(width * width, std::numeric_limits<float>::infinity());
+    std::vector<bool> closed(width * width);
+    using Entry = std::pair<float, int>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
     previous[first] = first;
-    std::queue<int> open;
-    open.push(first);
+    cost[first] = 0;
+    open.emplace(heuristic(origin), first);
     int destination = -1;
     float best = 100;
     while (!open.empty()) {
-        const int current = open.front();
+        const int current = open.top().second;
         open.pop();
+        if (closed[current]) continue;
+        closed[current] = true;
         const Cell here = point(current);
         if (goal) {
             if (walk) {
@@ -940,19 +963,17 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
                 }
             }
         }
-        for (int step : {-width, 1, width, -1}) {
+        for (int step : {-width, 1, width, -1, -width - 1, -width + 1, width - 1, width + 1}) {
             const int next = current + step;
-            if (next < 0 || next >= width * width || previous[next] != -1 ||
+            if (next < 0 || next >= width * width || closed[next] ||
                 std::abs(next % width - current % width) > 1)
                 continue;
             const Cell there = point(next);
-            if (!vacant(house, there)) {
-                previous[next] = -2;
-                continue;
-            }
-            if (!clearWalk(house, here, there)) continue;
+            const float distance = cost[current] + separation(here, there);
+            if (distance >= cost[next] || !clearWalk(house, here, there)) continue;
+            cost[next] = distance;
             previous[next] = current;
-            open.push(next);
+            open.emplace(distance + heuristic(there), next);
         }
     }
     if (destination < 0) return false;

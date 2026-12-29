@@ -1343,10 +1343,10 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night) {
     }
     if (view.building && !view.hideGrid) {
         Mesh grid = m;
-        grid.alpha = .68f;
+        grid.alpha = .54f;
         for (int i = 0; i <= n; ++i) {
-            grid.tile({float(i), .014f, n * .5f}, .027f, n, white);
-            grid.tile({n * .5f, .014f, float(i)}, n, .027f, white);
+            grid.tile({float(i), .018f, n * .5f}, .025f, n, white);
+            grid.tile({n * .5f, .018f, float(i)}, n, .025f, white);
         }
     }
     outline(m, {n * .5f, .016f, n * .5f}, n, n, cream, .065f);
@@ -1389,7 +1389,11 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
             outline(atObject(m, *item), {0, .022f, 0}, d.x, d.z, view.preview ? coral : gold, .045f);
         } else {
             const float offset = g.house.metric ? 0.f : .5f;
-            outline(m, {hover->x + offset, .034f, hover->z + offset}, .48f, .48f, white, .045f);
+            Cell p{hover->x + offset, hover->z + offset};
+            float size = view.building                                                    ? .48f
+                         : (p.x - std::floor(p.x) == .5f && p.z - std::floor(p.z) == .5f) ? .96f
+                                                                                          : .24f;
+            outline(m, {p.x, .034f, p.z}, size, size, white, .036f);
         }
         return;
     }
@@ -1403,7 +1407,12 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
         m.stem({plan.start.x, .16f, plan.start.z}, {plan.end.x, .16f, plan.end.z}, .027f, color);
         return;
     }
-    if (plan.free && (tool == Tool::Wall || tool == Tool::Room || tool == Tool::Curve)) {
+    if (plan.onGrid && (tool == Tool::Wall || tool == Tool::Room || tool == Tool::HalfWall ||
+                        tool == Tool::Fence || tool == Tool::Curve)) {
+        for (auto p : {plan.start, plan.end})
+            m.coated(Surface::Emissive).puff({p.x, .09f, p.z}, V(.095f), color, 8, 4);
+        if (plan.start == plan.end) return;
+    } else if (plan.free && (tool == Tool::Wall || tool == Tool::Room || tool == Tool::Curve)) {
         for (auto& w : g.house.walls)
             for (auto c : {w.at, wallEnd(w)})
                 if ((std::abs(c.x - plan.end.x) < .001f || std::abs(c.z - plan.end.z) < .001f) &&
@@ -1419,14 +1428,8 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
             auto rel = glm::transpose(frame.axes) * (V{plan.start.x, 0, plan.start.z} - frame.origin);
             float d = std::hypot(rel.z, std::max(0.f, std::abs(rel.x) - wall.length * .5f));
             if (d >= best) continue;
-            Wall sample = wall;
+            Wall sample = wallSection(wall, plan);
             sample.type = tool;
-            if (tool == Tool::Door || tool == Tool::Window) {
-                float half = std::max(0.f, (wall.length - 1) * .5f);
-                V start = frame.origin + frame.axes[0] * (std::clamp(rel.x, -half, half) - .5f);
-                sample.at = {start.x, start.z};
-                sample.length = 1;
-            }
             spans = {sample};
             best = d;
         }
@@ -1453,10 +1456,25 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
         Object sample{plan.start, tool, plan.rotation};
         if (plan.free) sample.at = {plan.start.x - f.x * .5f, plan.start.z - f.z * .5f};
         auto ghost = atObject(m, sample);
-        outline(ghost, {0, .019f, 0}, d.x, d.z, color, .058f);
-        ghost.alpha = .63f;
-        ghost.tint = view.valid ? V{.74f, 1, .94f} : V{1, .51f, .58f};
+        const auto [width, depth] = placementSize(tool);
+        ghost.alpha = .67f;
+        ghost.tile({0, .017f, 0}, width, depth, color);
+        ghost.alpha = 1;
+        outline(ghost, {0, .025f, 0}, width, depth, color, .055f);
+        for (float i = 1; i < width; ++i)
+            ghost.tile({i - width / 2, .023f, 0}, .025f, depth, white);
+        for (float i = 1; i < depth; ++i)
+            ghost.tile({0, .023f, i - depth / 2}, width, .025f, white);
+        const auto first = m.out.size();
+        ghost.alpha = .72f;
         furniture(ghost, tool);
+        // Preserve the mesh shading but make the entire ghost legible on wood and grass.
+        const V overlay = view.valid ? rgb(0x74ffe5) : rgb(0xff5466);
+        for (auto i = first; i < m.out.size(); ++i) {
+            auto& v = m.out[i];
+            v.color = {glm::mix(V(v.color), overlay, .78f), v.color.a};
+            v.surface = Surface::Standard;
+        }
         ghost.alpha = 1;
         float front = d.z * .5f + .067f;
         ghost.tri({-.16f, .025f, front}, {.16f, .025f, front}, {0, .025f, front + .175f}, color);

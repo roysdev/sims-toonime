@@ -34,20 +34,25 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 | Act immediately, queue an action | Right-click, Shift+click. Use × on the action list to cancel |
 | Select another resident, careers | Tab, J |
 | Pause or resume, speed | Space, 0–3 |
-| Hand tool | H, G or M. Click an item then click its destination, or drag it |
+| Hand tool | H or M. Click an item then click its destination, or drag it |
+| Show or hide grid lines | G. Snapping stays on |
+| Half-tile or quarter-tile object placement | F5 or the tile button on the left |
 | Clone, hammer, sell held item | Ctrl+E, K or X, Delete |
-| Rotate furniture | Shift+left drag to aim the front. R turns 90°. Comma and period turn 45°. Hold Shift for 15° steps |
+| Rotate furniture | Shift+left drag to aim in 45° steps. R turns 90°. Comma and period turn 45° |
 | End a wall chain, cancel tool, menu | Right-click or Enter ends a chain. Esc unwinds the current action. Menu always pauses |
 | Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
 
 ## Build a home
 
-Build mode pauses time. Placement is gridless by default. Drag **Room** from corner to corner. Add a **Door** to an exterior wall so residents can enter. Click a wall face or its base to place an opening. Drag a wall or click endpoints in sequence. For **Curved wall**, R cycles through 90° and 180° arcs on either side of the chord. Curves are stored as short wall segments. Put doors on runs at least one metre long.
+Build mode pauses time. Click the cottage roof for construction tools or one of the four rooms for matching furniture. The tabs open construction, furniture, garden, room collections and favorites. Hover over an icon for its name and controls. Use the search box to find any item and the arrows or mouse wheel to page through results. Click a heart on a card to save it for this session.
 
-- **Free** toggles the optional grid. Hold Alt to bypass alignment or Ctrl for 10 cm increments. For walls, Shift removes the angle guide.
+- Each large square is one metre across. Drag **Room** between grid corners. Drag a wall or click successive corners to draw straight runs and 45° diagonals. Right-click to finish. The curved wall tool snaps its endpoints to corners. R cycles through 90° and 180° arcs.
+- Click a wall face or base to place a door or window, including on a diagonal. Openings need a wall at least one metre long. Click a tile or drag across several to lay floors, paint or build a pool.
+- The hand moves furniture and wall joints. The overlapping squares copy an item. The hammer sells furniture or removes a wall section. The double chevron folds the catalog away.
+- Furniture snaps to half tiles, or quarter tiles with F5. Mint previews show valid placements. Red previews explain what is blocking placement. Existing saves retain their original positions and angles until you edit them.
 - The placement preview shows dimensions and price. Straight wall costs $60 per metre, curved wall $90 and half wall $45. Reusing a shared wall avoids buying the same section twice. Rooms include flooring. Joined wall endpoints also fill closed angled and curved outlines. In **Move**, drag a gold handle to move a joint or resize a room. Openings retain their width. Selling furniture returns 80% rounded down.
-- **Furnish** groups objects by use. **Browse by room** filters by room type. Search the catalog or star items to find them again. **Terrain** offers ground finishes, pools, plants and borders. Pools are decorative and block walking.
-- **Day** and **Night** preview lighting. **Hide** collapses the catalog. Press **V** to check the roof or see through walls.
+- The sun and moon cycle through daylight, night and game time. Press **V** to check the roof or see through walls.
+- In Live mode, select an open tile to walk to its center. A partially obstructed tile can use a smaller walking cell on the clicked side. Residents follow smooth routes through doors and around objects and pools.
 - Close placement can make a bed or door hard to reach. Use the hand tool to leave space around the object if a resident reports no path.
 
 ## Build from source
