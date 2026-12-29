@@ -656,39 +656,7 @@ void App::pick(const Input& in) {
     } else {
 
         if (auto obj = game.house.objectAt(c)) {
-            switch (obj->type) {
-            case Tool::Bed:
-                hint = "Sleep";
-                break;
-            case Tool::Fridge:
-            case Tool::Table:
-                hint = "Eat a meal";
-                break;
-            case Tool::Shower:
-                hint = "Take a shower";
-                break;
-            case Tool::Plant:
-                hint = "Water the plant";
-                break;
-            case Tool::Desk:
-                hint = "Sketch";
-                break;
-            case Tool::Bookcase:
-            case Tool::Lamp:
-                hint = "Read";
-                break;
-            case Tool::Dresser:
-                hint = "Change clothes";
-                break;
-            case Tool::Sink:
-                hint = "Wash hands";
-                break;
-            case Tool::Counter:
-                hint = "Cook";
-                break;
-            default:
-                hint = std::string("Use ") + label(obj->type);
-            }
+            hint = interaction(obj->type).title;
             if (game.current().willQueue()) hint = "Queue   /   " + hint;
             ui.pointing = true;
         }

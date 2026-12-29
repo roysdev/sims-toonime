@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "build_icons.hpp"
+#include "sim/objects.hpp"
 #include <algorithm>
 #include <cctype>
 #include <glm/geometric.hpp>

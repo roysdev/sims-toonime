@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <numbers>
+#include <set>
 #include <stdexcept>
 
 using namespace toon;
@@ -100,6 +101,30 @@ void construction() {
     CHECK(g.funds == beforeSale + price(Tool::Bed) * 4 / 5);
     CHECK(g.undo() && g.funds == beforeSale && g.house.objectAt(at(11, 1)));
     CHECK(g.redo() && !g.house.objectAt(at(11, 1)));
+}
+
+void objectTable() {
+    std::set<std::string> keys{"idle"};
+    for (int i = 0; i < int(Tool::Count); ++i) {
+        const auto& info = objectInfo(Tool(i));
+        CHECK(info.type == Tool(i) && *info.name);
+        CHECK(isFurniture(info.type) == bool(*info.key));
+        if (*info.key) CHECK(keys.insert(info.key).second && info.price > 0 && *info.uses[0].result);
+    }
+    CHECK(!isFurniture(Tool::Count) && !isFurniture(Tool(-1)) && !isFurniture(Tool(99)));
+    // The second menu choice depends on the item and on what the resident has learned.
+    Game g;
+    manualControl(g);
+    CHECK(g.buy(0, 0) && g.build(place(Tool::Counter, {5, 10})) && g.build(place(Tool::Chair, {7, 10})));
+    CHECK(extraUse(g.current(), Tool::Bed)->offer == Offer::Nap && !extraUse(g.current(), Tool::Sofa));
+    CHECK(extraUse(g.current(), Tool::Counter)->offer == Offer::Cook);
+    CHECK(!g.enqueue(g.selectedId(), at(7, 10), Offer::Dine));
+    CHECK(g.current().message == interaction(Tool::Chair, Offer::Dine).needs);
+    g.funds = 19;
+    CHECK(!g.enqueue(g.selectedId(), at(5, 10), Offer::Cook));
+    CHECK(g.current().message == interaction(Tool::Counter, Offer::Cook).needs);
+    g.current().cookingXP = 1;
+    CHECK(extraUse(g.current(), Tool::Counter)->offer == Offer::Special);
 }
 
 void historyAndMoney() {
@@ -1127,6 +1152,7 @@ int main(int argc, char** argv) {
         simulationScenarios(argc == 2 && std::string(argv[1]) == "--benchmark");
         lots();
         construction();
+        objectTable();
         historyAndMoney();
         relocation();
         starterHome();

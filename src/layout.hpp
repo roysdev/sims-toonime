@@ -1,5 +1,5 @@
 #pragma once
-#include "game.hpp"
+#include "sim/objects.hpp"
 
 namespace toon {
 // Serialized values 0..3 remain quarter turns. 4..23 encode the five
@@ -16,6 +16,7 @@ Wall wallSection(const Wall& wall, const Plan& plan);
 // Positions and sizes in metres. Object anchors always center the mesh on
 // the original nominal footprint, independent of its measured physical size.
 Cell dimensions(Tool type, int rotation);
+Cell footprint(Tool type, int rotation);
 Cell placementSize(Tool type);
 Cell centerOf(const Object& item);
 Cell toObjectLocal(const Object& item, Cell worldPoint);

@@ -72,18 +72,6 @@ enum class Tool {
     Curve,
     Count
 };
-constexpr bool isFurniture(Tool type) {
-    return (type >= Tool::Bed && type <= Tool::Dresser && type != Tool::Sell) || type == Tool::Tree ||
-           type == Tool::Flowers;
-}
-const char* label(Tool tool);
-int price(Tool tool);
-Cell footprint(Tool type, int rotation);
-struct Dimensions {
-    float x, y, z;
-};
-Dimensions objectSize(Tool type);
-
 struct Wall {
     Cell at;
     bool alongX;
@@ -102,12 +90,6 @@ struct ActionId {
     bool operator==(const ActionId&) const = default;
 };
 enum class Offer { Standard, Nap, Cook, Special, Dine };
-struct Interaction {
-    const char* title;
-    const char* activity;
-    int minutes;
-};
-Interaction interaction(Tool type, Offer offer = Offer::Standard);
 struct Object {
     Cell at;
     Tool type;

@@ -18,32 +18,18 @@ using namespace detail;
 namespace {
 // Keep the no-activity sentinel stable when build tools are appended to the catalog.
 constexpr int noActivity = 28;
-// Stable asset keys are independent of display names and enum order.
-struct AssetKey {
-    Tool type;
-    std::string_view key;
-};
-constexpr AssetKey assets[] = {
-    {Tool::Bed, "bed"},         {Tool::Fridge, "fridge"},     {Tool::Shower, "shower"},
-    {Tool::Sofa, "sofa"},       {Tool::Desk, "desk"},         {Tool::Plant, "plant"},
-    {Tool::Toilet, "toilet"},   {Tool::Table, "table"},       {Tool::Chair, "chair"},
-    {Tool::Lamp, "lamp"},       {Tool::Bookcase, "bookcase"}, {Tool::Sink, "sink"},
-    {Tool::Counter, "counter"}, {Tool::Dresser, "dresser"},   {Tool::Tree, "tree"},
-    {Tool::Flowers, "flowers"}, {Tool::Count, "idle"}};
+constexpr std::string_view idle = "idle";
 std::string_view assetKey(Tool type) {
-    for (auto& a : assets)
-        if (a.type == type) return a.key;
-    return {};
+    return type == Tool::Count ? idle : objectInfo(type).key;
 }
 bool readAsset(std::istream& input, Tool& type) {
     std::string key;
     if (!(input >> key)) return false;
-    for (auto& a : assets)
-        if (a.key == key) {
-            type = a.type;
-            return true;
-        }
-    return false;
+    type = Tool::Count;
+    if (key == idle) return true;
+    for (int i = 0; i < int(Tool::Count); ++i)
+        if (key == objectInfo(Tool(i)).key) type = Tool(i);
+    return type != Tool::Count;
 }
 
 } // namespace

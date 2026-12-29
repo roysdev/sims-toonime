@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "sim/objects.hpp"
 #include <cmath>
 #include <cstdio>
 
@@ -28,32 +29,17 @@ void App::actionMenu(const Input& in) {
     ui.disk(x, y + 4, 39, rgb(0x0f383c, .22f));
     ui.disk(x, y, 39, paper);
     portrait(game.current().person, x, y, 32);
-    std::string title = interaction(item ? item->type : Tool::Count).title;
+    const std::string title = interaction(item ? item->type : Tool::Count).title;
     if (option(0, -74, 222, busy ? "Queue   /   " + title : title, Style::Sunny)) {
         if (game.enqueue(target)) dirty = true;
         say(game.current().message);
     }
-    if (item && item->type == Tool::Bed &&
-        option(0, -124, 152, interaction(item->type, Offer::Nap).title, Style::Filled)) {
-        if (game.enqueue(game.selectedId(), target, Offer::Nap)) dirty = true;
-        say(game.current().message);
-    }
-    if (item && (item->type == Tool::Counter || item->type == Tool::Chair)) {
-        auto offer = item->type == Tool::Chair  ? Offer::Dine
-                     : game.current().cookingXP ? Offer::Special
-                                                : Offer::Cook;
-        std::string extra = interaction(item->type, offer).title;
-        if (offer != Offer::Dine)
-            extra += "   $20";
-        else
-            extra += "   (" + to_string(game.meal.servings) + ")";
-        if (option(0, -124, 222, extra, Style::Filled)) {
-            if (game.enqueue(game.selectedId(), target, offer))
-                dirty = true;
-            else
-                game.current().message = offer == Offer::Dine
-                                             ? "Place a chair beside a table and cook dinner first."
-                                             : "Need $20, a free counter and an empty serving dish.";
+    if (const auto* extra = item ? extraUse(game.current(), item->type) : nullptr) {
+        std::string detail;
+        if (extra->cost) detail = "   $" + to_string(extra->cost);
+        if (extra->offer == Offer::Dine) detail = "   (" + to_string(game.meal.servings) + ")";
+        if (option(0, -124, detail.empty() ? 152 : 222, extra->title + detail, Style::Filled)) {
+            if (game.enqueue(game.selectedId(), target, extra->offer)) dirty = true;
             say(game.current().message);
         }
     }

@@ -1,5 +1,6 @@
 #include "scene.hpp"
 #include "measurements.hpp"
+#include "sim/objects.hpp"
 
 #include <cmath>
 #include <iostream>

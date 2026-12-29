@@ -9,7 +9,7 @@ if(MSVC)
 endif()
 
 include(CTest)
-add_library(household src/sim/neighborhood.cpp src/sim/dinner.cpp src/sim/clock.cpp src/sim/save.cpp src/game.cpp src/layout.cpp)
+add_library(household src/sim/objects.cpp src/sim/neighborhood.cpp src/sim/dinner.cpp src/sim/clock.cpp src/sim/save.cpp src/game.cpp src/layout.cpp)
 target_include_directories(household PUBLIC src)
 if(BUILD_TESTING)
   add_executable(household_tests tests/game_tests.cpp tests/sim/scenarios.cpp)

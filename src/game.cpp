@@ -11,7 +11,6 @@
 #include <locale>
 #include <queue>
 #include <utility>
-#include <string_view>
 
 namespace toon {
 
@@ -31,42 +30,6 @@ const std::array<Career, 3> careers{
 
 namespace detail {
 
-struct Item {
-    const char* name;
-    int cost;
-    int minutes = 0;
-    const char* activity = "";
-};
-constexpr Item catalog[] = {{"Room", 60},
-                            {"Wall", 60},
-                            {"Door", 95},
-                            {"Window", 65},
-                            {"Floor", 12},
-                            {"Bed", 480, 90, "Sleeping"},
-                            {"Fridge", 580, 20, "Eating"},
-                            {"Shower", 340, 15, "Showering"},
-                            {"Sofa", 365, 30, "Relaxing"},
-                            {"Desk", 280, 35, "Sketching"},
-                            {"Plant", 45, 5, "Watering the plant"},
-                            {"Sell", 0},
-                            {"Toilet", 230, 8, "Using toilet"},
-                            {"Dining table", 270, 20, "Having lunch"},
-                            {"Chair", 80, 15, "Sitting"},
-                            {"Lamp", 70, 5, "Reading by lamplight"},
-                            {"Bookcase", 210, 35, "Reading"},
-                            {"Sink", 125, 5, "Washing hands"},
-                            {"Counter", 220, 25, "Cooking"},
-                            {"Dresser", 260, 10, "Changing outfit"},
-                            {"Half wall", 45},
-                            {"Fence", 30},
-                            {"Wall paint", 15},
-                            {"Floor paint", 8},
-                            {"Ground", 5},
-                            {"Pool", 140},
-                            {"Tree", 90, 20, "Enjoying shade"},
-                            {"Flowers", 25, 10, "Gardening"},
-                            {"Curved wall", 90}};
-static_assert(std::size(catalog) == static_cast<int>(Tool::Count));
 constexpr int maxFunds = 1'000'000'000;
 
 bool wallLine(Tool t) {
@@ -181,163 +144,27 @@ float urgency(float value, float seek = 70.f) {
     return deficit * deficit * (1.f + 3.f * std::max(0.f, 35.f - value) / 35.f);
 }
 
-// Keep the outcome and its estimated utility together. Special actions (outfit,
-// conversations) have their own handlers. Two needs cover all current objects.
-struct Effect {
-    const char* message;
-    double Resident::* first;
-    float gain;
-    double Resident::* second = nullptr;
-    float extra = 0;
-};
-Effect effect(const Resident& r, Tool type, Offer intent = Offer::Standard) {
-    using R = Resident;
-    switch (type) {
-    case Tool::Bed:
-        return {"Rested up.", &R::energy, intent == Offer::Nap ? 35.f : 100.f};
-    case Tool::Fridge:
-        return {"Enjoyed a meal.", &R::hunger, 100};
-    case Tool::Table:
-    case Tool::Counter:
-        return {"Enjoyed a fresh meal.", &R::hunger, 100};
-    case Tool::Shower:
-        return {"Fresh and clean.", &R::hygiene, 100};
-    case Tool::Desk:
-        return {"Finished a sketch.", &R::fun, 100, &R::social, 35};
-    case Tool::Sofa:
-        return {"Relaxed on the sofa.", &R::fun, 50, &R::energy, 25};
-    case Tool::Chair:
-        return {"Took a break.", &R::energy, 20};
-    case Tool::Plant:
-        return {"Watered the plant.", &R::fun, 15};
-    case Tool::Toilet:
-        return {"Feeling relieved.", &R::bladder, 100};
-    case Tool::Sink:
-        return {"Washed hands.", &R::hygiene, 40};
-    case Tool::Lamp:
-    case Tool::Bookcase:
-        return {"Enjoyed a story.", &R::fun, r.person.trait == 0 ? 70.f : 50.f};
-    case Tool::Tree:
-    case Tool::Flowers:
-        return {"Enjoyed the garden.", &R::fun, 25};
-    default:
-        return {"", nullptr, 0};
-    }
-}
-float benefit(const Resident& r, Tool type, float fun, float social) {
-    auto e = effect(r, type);
-    auto weight = [&](double Resident::* field) {
-        if (!field) return 0.f;
-        if (field == &Resident::fun) return fun;
-        if (field == &Resident::social) return social;
-        return urgency(float(r.*field));
+// How much a use would help right now. Fun and company have their own thresholds.
+float benefit(const Resident& r, const Interaction& use, float fun, float social) {
+    auto weight = [&](double Resident::* need) {
+        if (!need) return 0.f;
+        if (need == &Resident::fun) return fun;
+        if (need == &Resident::social) return social;
+        return urgency(float(r.*need));
     };
-    if (type == Tool::Desk && r.person.trait == 0) e.gain += 25;
-    if ((type == Tool::Tree || type == Tool::Flowers) && r.person.trait == 2) e.gain += 15;
-    return weight(e.first) * e.gain + weight(e.second) * e.extra;
+    const float bonus = r.person.trait == use.trait ? use.traitGain + use.traitAppeal : 0.f;
+    return weight(use.first.need) * (use.first.amount + bonus) + weight(use.second.need) * use.second.amount;
 }
 
 } // namespace detail
 using namespace detail;
 
-const char* actionTitle(Tool item) {
-    switch (item) {
-    case Tool::Bed:
-        return "Sleep";
-    case Tool::Fridge:
-        return "Have a meal";
-    case Tool::Shower:
-        return "Take a shower";
-    case Tool::Desk:
-        return "Draw a sketch";
-    case Tool::Bookcase:
-    case Tool::Lamp:
-        return "Read a story";
-    case Tool::Counter:
-        return "Cook a meal";
-    case Tool::Table:
-        return "Have lunch";
-    case Tool::Chair:
-        return "Take a seat";
-    case Tool::Sofa:
-        return "Relax";
-    case Tool::Plant:
-        return "Water the plant";
-    case Tool::Flowers:
-    case Tool::Tree:
-        return "Enjoy the garden";
-    case Tool::Dresser:
-        return "Change outfit";
-    case Tool::Sink:
-        return "Wash hands";
-    case Tool::Toilet:
-        return "Use toilet";
-    default:
-        return "Go here";
-    }
-}
-Interaction interaction(Tool type, Offer offer) {
-    if (type == Tool::Counter && offer == Offer::Cook) return {"Cook for two", "Cooking", 25};
-    if (type == Tool::Counter && offer == Offer::Special) return {"Garden stew", "Making stew", 20};
-    if (type == Tool::Chair && offer == Offer::Dine) return {"Eat dinner", "Eating", 20};
-    if (offer == Offer::Nap && type == Tool::Bed) return {"Nap", "Napping", 30};
-    if (!isFurniture(type) || offer != Offer::Standard) return {"Go here", "Walking", 0};
-    const auto& entry = catalog[int(type)];
-    return {actionTitle(type), entry.activity, entry.minutes};
-}
 const Object* House::find(ObjectId id) const {
     if (id)
         for (auto& item : objects)
             if (item.id == id) return &item;
     return nullptr;
 }
-const char* label(Tool tool) {
-    return tool >= Tool::Room && tool < Tool::Count ? catalog[static_cast<int>(tool)].name : "";
-}
-
-int price(Tool tool) {
-    return tool >= Tool::Room && tool < Tool::Count ? catalog[static_cast<int>(tool)].cost : 0;
-}
-
-Dimensions objectSize(Tool type) {
-    switch (type) {
-    case Tool::Bed:
-        return {1.98f, .92f, .97f};
-    case Tool::Fridge:
-        return {.75f, 1.78f, .78f};
-    case Tool::Shower:
-        return {.96f, 2.26f, .96f};
-    case Tool::Sofa:
-        return {1.94f, .86f, .89f};
-    case Tool::Desk:
-        return {.97f, 1.30f, .97f};
-    case Tool::Plant:
-        return {.80f, 1.10f, .80f};
-    case Tool::Toilet:
-        return {.45f, .81f, .72f};
-    case Tool::Table:
-        return {1.88f, 1.19f, .86f};
-    case Tool::Chair:
-        return {.50f, .94f, .51f};
-    case Tool::Lamp:
-        return {.46f, 1.65f, .46f};
-    case Tool::Bookcase:
-        return {.95f, 1.79f, .36f};
-    case Tool::Sink:
-        return {.96f, 1.16f, .63f};
-    case Tool::Counter:
-        return {.96f, .9f, .63f};
-    case Tool::Dresser:
-        return {1.8f, 1.45f, .55f};
-    case Tool::Tree:
-        return {1.72f, 2.78f, 1.72f};
-    case Tool::Flowers:
-        return {.93f, .4f, .93f};
-    default:
-        return {1, 1, 1};
-    }
-}
-
 const Object* House::atAnchor(Cell anchor) const {
     for (const auto& object : objects)
         if (object.at == anchor) return &object;
@@ -750,8 +577,11 @@ bool Game::schedule(Resident& actor, Command cmd) {
         return false;
     if (!actor.willQueue()) {
         if (navigate(actor, cmd)) return true;
-        actor.message =
-            cmd.object && reserved(actor, cmd.object) ? "Already in use." : "No reachable approach.";
+        const auto* item = house.find(cmd.object);
+        actor.message = item && reserved(actor, item->id) ? "Already in use."
+                        : item && !canServe(actor, *item, cmd.intent)
+                            ? interaction(item->type, cmd.intent).needs
+                            : "No reachable approach.";
         return false;
     }
     if (actor.queued() >= 6) {
@@ -859,9 +689,7 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
         cmd.object ? house.find(cmd.object) : (!cmd.partner && !cmd.ground ? house.objectAt(cmd.at) : nullptr);
     if (cmd.object && !item) return false;
     if (item) {
-        if (!canServe(actor, *item, cmd.intent) || reserved(actor, item->id) ||
-            !interaction(item->type, cmd.intent).minutes)
-            return false;
+        if (!canServe(actor, *item, cmd.intent) || reserved(actor, item->id)) return false;
         cmd.at = centerOf(*item);
     }
     if (cmd.ground && house.objectAt(cmd.at)) return false;
@@ -1107,19 +935,20 @@ bool Game::chooseActivity(Resident& actor) {
             actor.rejected = std::string(label(item.type)) + " in use";
             continue;
         }
-        if (item.type == Tool::Chair && actor.hunger < 70 && canServe(actor, item, Offer::Dine))
-            choices.push_back(
-                {{center, {}, false, Offer::Dine, item.id}, urgency(actor.hunger) * 160 / (1 + distance)});
-        if (item.type == Tool::Counter && actor.cookingGoal && actor.hunger >= 35 &&
-            canServe(actor, item, Offer::Cook))
-            choices.push_back({{center, {}, false, actor.cookingXP ? Offer::Special : Offer::Cook, item.id},
-                               30 / (1 + distance)});
-        const float gain = benefit(actor, item.type, play, company);
-        if (gain <= 0 || reserved(actor, item.id)) continue;
-        const float score = gain / (1 + distance);
-        choices.push_back({{center, {}, false, Offer::Standard, item.id}, score});
-        if (item.type == Tool::Bed && actor.energy > 45)
-            choices.push_back({{center, {}, false, Offer::Nap, item.id}, score * 1.2f});
+        auto consider = [&](Offer offer, float gain) {
+            choices.push_back({{center, {}, false, offer, item.id}, gain / (1 + distance)});
+        };
+        const auto* extra = extraUse(actor, item.type);
+        if (extra && extra->offer != Offer::Nap) {
+            const bool dinner = extra->offer == Offer::Dine;
+            const float gain =
+                dinner ? urgency(actor.hunger) * 160 : (actor.cookingGoal && actor.hunger >= 35 ? 30.f : 0.f);
+            if (gain > 0 && canServe(actor, item, extra->offer)) consider(extra->offer, gain);
+        }
+        const float gain = benefit(actor, interaction(item.type), play, company);
+        if (gain <= 0) continue;
+        consider(Offer::Standard, gain);
+        if (extra && extra->offer == Offer::Nap && actor.energy > 45) consider(Offer::Nap, gain * 1.2f);
     }
     if (actor.mode == Autonomy::Intelligent && (company || play)) {
         for (int i = 0; i < count(); ++i) {
@@ -1231,27 +1060,28 @@ void Game::arrive(Resident& actor) {
     const Cell span = footprint(actor.pending, item->rotation);
     actor.yaw = static_cast<float>(
         std::atan2(actor.target.x + span.x * 0.5 - actor.x, actor.target.z + span.z * 0.5 - actor.z));
-    const auto definition = interaction(actor.pending, actor.intent);
+    const auto& use = interaction(actor.pending, actor.intent);
     if (!beginMealAction(actor, *item)) {
         actor.interrupt();
         actor.message = "Meal unavailable.";
         return;
     }
-    actor.useLeft = definition.minutes;
-    actor.message = std::string(definition.activity) + "...";
+    actor.useLeft = use.minutes;
+    actor.message = std::string(use.activity) + "...";
 }
 
 void Game::finishUse(Resident& actor) {
-    auto e = effect(actor, actor.pending, actor.intent);
+    const auto& use = interaction(actor.pending, actor.intent);
     if (actor.intent == Offer::Cook || actor.intent == Offer::Special || actor.intent == Offer::Dine)
         completeMealAction(actor);
-    else if (e.first) {
-        actor.*e.first = std::min(100., actor.*e.first + e.gain);
-        if (e.second) actor.*e.second = std::min(100., actor.*e.second + e.extra);
-        actor.message = e.message;
-    } else if (actor.pending == Tool::Dresser) {
-        actor.person.outfitStyle = (actor.person.outfitStyle + 1) % 3;
-        actor.message = "Changed clothes.";
+    else if (use.minutes) {
+        const float bonus = actor.person.trait == use.trait ? use.traitGain : 0.f;
+        if (use.first.need)
+            actor.*use.first.need = std::min(100., actor.*use.first.need + use.first.amount + bonus);
+        if (use.second.need)
+            actor.*use.second.need = std::min(100., actor.*use.second.need + use.second.amount);
+        if (actor.pending == Tool::Dresser) actor.person.outfitStyle = (actor.person.outfitStyle + 1) % 3;
+        actor.message = use.result;
     } else {
         if (actor.partner) {
             auto& other = member(actor.partner);

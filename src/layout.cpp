@@ -344,9 +344,8 @@ Wall wallSection(const Wall& w, const Plan& p) {
 Cell footprint(Tool type, int rotation) {
     // Keep saved anchors independent of trigonometric roundoff across platforms.
     const int nearestQuarter = rotation >= 100 ? (rotation - 100 + 4500) / 9000 : (stepIndex(rotation) + 3) / 6;
-    if (type == Tool::Bed || type == Tool::Sofa || type == Tool::Table || type == Tool::Dresser)
-        return nearestQuarter % 2 ? Cell{1, 2} : Cell{2, 1};
-    return {1, 1};
+    const Cell span = objectInfo(type).footprint;
+    return nearestQuarter % 2 ? Cell{span.z, span.x} : span;
 }
 Cell dimensions(Tool type, int rotation) {
     const auto d = objectSize(type);

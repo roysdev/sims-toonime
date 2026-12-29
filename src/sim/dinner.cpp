@@ -1,4 +1,3 @@
-#include "game.hpp"
 #include "layout.hpp"
 #include <cmath>
 #include <algorithm>
@@ -27,15 +26,16 @@ ObjectId Game::tableAt(const Object& chair) const {
     return table;
 }
 bool Game::canServe(const Resident& who, const Object& item, Offer offer) const {
+    if (!interaction(item.type, offer).minutes) return false;
     if (cooking(offer)) {
-        if (who.id == guest || item.type != Tool::Counter || funds < 20 || meal.servings ||
+        if (who.id == guest || funds < interaction(item.type, offer).cost || meal.servings ||
             (offer == Offer::Special && !who.cookingXP))
             return false;
         for (int i = 0; i < count(); ++i)
             if (member(i).id != who.id && cooking(member(i).intent)) return false;
     }
     if (offer == Offer::Dine) {
-        if (item.type != Tool::Chair || !tableAt(item)) return false;
+        if (!tableAt(item)) return false;
         int available = meal.servings;
         for (int i = 0; i < count(); ++i) {
             const auto& r = member(i);
@@ -47,7 +47,7 @@ bool Game::canServe(const Resident& who, const Object& item, Offer offer) const 
 }
 bool Game::beginMealAction(Resident& actor, const Object& item) {
     if (!canServe(actor, item, actor.intent)) return false;
-    if (cooking(actor.intent)) funds -= 20;
+    funds -= interaction(item.type, actor.intent).cost;
     if (actor.intent == Offer::Dine) {
         --meal.servings;
         actor.table = tableAt(item);
