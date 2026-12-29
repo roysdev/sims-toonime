@@ -250,7 +250,6 @@ void App::moveIn(bool furnished) {
         return;
     }
     game = std::move(next);
-    game.house.metric = true;
     resetView();
     dirty = true;
     wallMode = previewTime = rotation = category = section = 0;
@@ -487,7 +486,7 @@ void App::pick(const Input& in) {
         return;
     }
     if (direction.y < -.001f) p -= direction * (p.y / direction.y);
-    // Stabilize metric prices at exact currency boundaries after unprojection.
+    // Stabilize prices at exact currency boundaries after unprojection.
     p.x = std::round(p.x * 10000.f) / 10000.f;
     p.z = std::round(p.z * 10000.f) / 10000.f;
     if (wallPoint) {
@@ -506,7 +505,7 @@ void App::pick(const Input& in) {
     Cell c{std::clamp(p.x, 0.f, float(game.size())), std::clamp(p.z, 0.f, float(game.size()))};
     if (!scene.building) {
         if (const auto* item = selected ? selected : game.house.objectAt(c)) {
-            c = game.house.metric ? centerOf(*item) : item->at;
+            c = centerOf(*item);
         } else if (auto target = game.groundTarget(c)) {
             c = *target;
         } else {
@@ -561,7 +560,7 @@ void App::pick(const Input& in) {
         } else if (handle) {
             hint = "Drag to resize or move this corner";
             ui.pointing = true;
-            if (in.press && !in.release) drag = Plan{Tool::Wall, *handle, *handle, 0, 0, true, true};
+            if (in.press && !in.release) drag = Plan{Tool::Wall, *handle, *handle, 0, true};
         } else if (auto obj = game.house.objectAt(c)) {
             hint = std::string("Move ") + label(obj->type);
             ui.pointing = true;
@@ -578,7 +577,7 @@ void App::pick(const Input& in) {
             tool == Tool::Curve || tool == Tool::Wall || tool == Tool::HalfWall || tool == Tool::Fence;
         const bool stretch = line || tool == Tool::Room || tool == Tool::Floor || tool == Tool::Ground ||
                              tool == Tool::Pool || tool == Tool::FloorPaint;
-        Plan plan{tool, c, c, rotation, 0, true};
+        Plan plan{tool, c, c, rotation};
         if (in.press) {
             plan.rotateDrag = in.shift && isFurniture(tool);
             drag = plan;
@@ -617,7 +616,7 @@ void App::pick(const Input& in) {
         if (hint.empty()) {
             std::optional<Game::Preview> preview;
             if (!moveFrom) preview = game.preview(plan);
-            auto q = moveFrom ? game.moveFree(*moveFrom, plan) : preview->quote();
+            auto q = moveFrom ? game.moveItem(*moveFrom, plan) : preview->quote();
             scene.valid = valid = q.valid;
             scene.preview = plan;
             if (!valid)
@@ -642,7 +641,7 @@ void App::pick(const Input& in) {
                 hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
             }
             if (in.release && drag) {
-                if (moveFrom ? game.moveFree(*moveFrom, plan, true).valid : game.apply(*preview)) {
+                if (moveFrom ? game.moveItem(*moveFrom, plan, true).valid : game.apply(*preview)) {
                     play("build");
                     dirty = true;
                     moveFrom.reset();
@@ -777,7 +776,7 @@ void App::inGame(const Input& in, float dt) {
             if (in.key(GLFW_KEY_DELETE) && moveFrom) {
                 if (auto item = game.house.atAnchor(*moveFrom)) {
                     auto point = centerOf(*item);
-                    if (game.build({Tool::Sell, point, point, 0, 0, true})) dirty = true;
+                    if (game.build({Tool::Sell, point})) dirty = true;
                     say(game.current().message);
                 }
                 toggleMove();

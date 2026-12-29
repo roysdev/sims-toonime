@@ -123,13 +123,13 @@ With this rule a completed shift pays if cancellation arrives exactly at its end
 
 ### Make the home respond safely to edits
 
-**Start in** [layout.hpp](../src/layout.hpp), [layout.cpp](../src/layout.cpp), `Game::commit`, `restore`, `resetActions`, `navigateMetric` and `navigateGrid`. Keep the existing grid and metric formats. Details such as an old arbitrary rotation must survive a new editor session.
+**Start in** [layout.hpp](../src/layout.hpp), [layout.cpp](../src/layout.cpp), `Game::commit`, `restore`, `reconcile` and `findRoute`. Homes always use world coordinates. Tile-based saves are converted on load. Details such as an old arbitrary rotation must survive a new editor session.
 
 | Step | Implementation | Pass condition |
 | --- | --- | --- |
 | E1. Unify preview and commit | Return an evaluated edit with base lot revision, changed objects, affected bounds, cost and reason. Revalidate occupancy, money and revision on commit. Apply layout and cost together. Preserve the existing history limit and cost-delta accounting. | A stale preview cannot charge funds. A shared wall costs the same in preview and commit. Editing, getting paid and undoing preserves the paycheck. |
 | E2. Limit invalidation | Replace blanket action resets with the rules below. Track which objects and route segments an edit may affect. Apply the same logic to move, delete, undo and redo. | A visual edit leaves all orders intact. A sold object no longer owns any slot. Undo restores geometry without reviving a canceled reward. |
-| E3. Validate movement | Preserve exact current positions, the quarter-metre metric search and legacy grid rules. Recheck affected walk segments against doors, pools, rotated furniture and curved walls. Start with simple bounds checks. Add indexed queries or reusable path buffers only if A4 identifies a bottleneck. | A newly blocked resident reroutes or stops on valid ground. No path cuts a corner through a wall or pool. A nearby unaffected walk continues from its current position. |
+| E3. Validate movement | Preserve exact current positions and the quarter-metre search. Recheck affected walk segments against doors, pools, rotated furniture and curved walls. Start with simple bounds checks. Add indexed queries or reusable path buffers only if A4 identifies a bottleneck. | A newly blocked resident reroutes or stops on valid ground. No path cuts a corner through a wall or pool. A nearby unaffected walk continues from its current position. |
 | E4. Share physical anchors | Use [measurements.hpp](../src/measurements.hpp) and slot transforms for picking, approach, facing, contact and pose. Give [scene.cpp](../src/scene.cpp) and [resident.cpp](../src/resident.cpp) the same action phase. Make the renderer a read-only consumer. | Both residents sit on the same seat, lie on a rotated mattress and stand on the shower tray. Speed changes and interrupted animations never duplicate gameplay effects. |
 
 **Proposed edit rules**

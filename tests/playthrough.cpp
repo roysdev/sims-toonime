@@ -3,6 +3,7 @@
 #include "camera.hpp"
 #include "materials.hpp"
 #include "measurements.hpp"
+#include "plans.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstdio>
 #include <fstream>
@@ -175,7 +176,7 @@ void App::smoke(const fs::path& directory) {
     frame(w, h, {}, 0);
     worldClick({3.25f, 0, 3.3f}, true, false);
     worldClick({7.45f, 0, 6.9f}, false, true);
-    if (!(game.house.metric && game.house.walls.size() == 4 && game.funds == 17240))
+    if (!(game.house.walls.size() == 4 && game.funds == 17240))
         throw std::runtime_error("Room placement failed, balance " + to_string(game.funds));
     require(game.house.regions.front().at == Cell{3, 3} && game.house.regions.front().width == 4);
     key(GLFW_KEY_G);
@@ -516,7 +517,6 @@ void App::smoke(const fs::path& directory) {
         room.member(0).x = 4.35;
         room.member(1).x = 7.22;
         room.member(0).z = room.member(1).z = 6;
-        room.house.metric = true;
         room.house.walls = {{{2, 5}, true, Tool::Wall, 0, 3.77f},
                             {{5.77f, 5}, true, Tool::Door},
                             {{6.77f, 5}, true, Tool::Wall, 0, 3.23f}};
@@ -735,7 +735,7 @@ void App::smoke(const fs::path& directory) {
     click(cx + 355, cy);
     require(screen == Screen::Lot && world == 2);
     click(cx + 370, cy + 152);
-    require(screen == Screen::Live && game.count() == 4 && game.house.metric);
+    require(screen == Screen::Live && game.count() == 4);
     until = 0;
     capture("four-live");
     require(game.save(savePath) && loaded.load(savePath) && loaded.count() == 4);
@@ -751,12 +751,11 @@ void App::smoke(const fs::path& directory) {
         require(game.addResident(p));
     }
     require(game.buy(2, 2));
-    game.house.metric = true;
     require(game.starter(true));
     for (int i = 1; i <= 17; i += 2) {
         for (int z : {1, 16}) {
             Cell center{i + .5f, z + .5f};
-            require(game.build({i % 4 == 1 ? Tool::Tree : Tool::Flowers, center, center, 0, 0, true}));
+            require(game.build({i % 4 == 1 ? Tool::Tree : Tool::Flowers, center, center}));
         }
     }
     resetView();
@@ -818,7 +817,7 @@ void App::smoke(const fs::path& directory) {
                           << "6 0\n0 0 12 7 10 -1 0 0\n0\nEND\n";
     require(game.load(legacy) && game.current().activity() == Tool::Fridge);
     game.tick(5);
-    require(game.build({Tool::Chair, {5, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
+    require(game.build({Tool::Chair, {5, 6}, {}, rotationFromRadians(.40142573f)}));
     auto retained = game;
     require(game.save(savePath));
     game.tick(25 * 60);
@@ -835,7 +834,7 @@ void App::smoke(const fs::path& directory) {
             game.current().person.hair = female ? 0 : 1;
             game.current().person.outfit = female ? 2 : 0;
             game.current().person.skin = female ? 0 : 2;
-            require(game.build({type, {6, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
+            require(game.build({type, {6, 6}, {}, rotationFromRadians(.40142573f)}));
             require(game.interact({6, 6}));
             if (type == Tool::Chair) {
                 game.tick(.35);
@@ -908,8 +907,8 @@ void App::smoke(const fs::path& directory) {
         require(site.buy(district, 0));
         const bool pools = district == 1;
         if (pools) {
-            require(site.build({Tool::Pool, {2, 3}, {4, 6}}));
-            require(site.build({Tool::Pool, {5.6, 3.25}, {10.1, 6.75}, 0, 0, true}));
+            require(site.build(area(Tool::Pool, {2, 3}, {4, 6})));
+            require(site.build({Tool::Pool, {5.6, 3.25}, {10.1, 6.75}}));
         }
         SceneOptions view;
         view.seconds = seconds;
@@ -948,7 +947,6 @@ void App::smoke(const fs::path& directory) {
     require(neighbors.addResident({"Val", false, 3, 2, 4}) && neighbors.addResident({"Rin", true, 0, 5, 2}) &&
             neighbors.addResident({"Ali", false, 1, 1, 3}));
     require(neighbors.buy(0, 1) && neighbors.starter(true));
-    neighbors.house.metric = true;
     require(town.connect(std::move(neighbors)) && town.visit());
     town.advanceTo(game.now() + 15000000);
     require(game.count() == 5 && game.controllable() == 4);
@@ -969,20 +967,21 @@ void App::smoke(const fs::path& directory) {
     require(game.addResident({"Leo", false, 3, 2, 1}) && game.buy(0, 0) && game.select(0));
     for (int i = 0; i < game.count(); ++i)
         game.member(i).setAutonomy(Autonomy::Off);
-    require(game.build({Tool::Counter, {5, 10}}) && game.build({Tool::Chair, {6, 9}, {}, 2}) &&
-            game.build({Tool::Chair, {7, 9}, {}, 2}));
-    require(game.build({Tool::Table, {6, 8}}));
+    require(game.build(place(Tool::Counter, {5, 10})) && game.build(place(Tool::Chair, {6, 9}, 2)) &&
+            game.build(place(Tool::Chair, {7, 9}, 2)));
+    require(game.build(place(Tool::Table, {6, 8})));
     go(Screen::Live);
     resetView();
     actionCenter = {cx, cy};
-    contextTarget = Cell{5, 10};
+    contextTarget = at(5, 10);
     capture("cook-menu");
     click(cx, cy - 124);
     require(game.current().offer() == Offer::Cook);
     frame(w, h, {}, 9);
     require(game.meal.servings == 2);
-    require(game.enqueue(game.member(0).id, {6, 9}, Offer::Dine));
-    require(game.enqueue(game.member(1).id, {7, 9}, Offer::Dine));
+    require(game.enqueue(game.member(0).id, at(6, 9), Offer::Dine));
+    require(game.enqueue(game.member(1).id, at(7, 9), Offer::Dine));
+    frame(w, h, {}, .1f);
     key(GLFW_KEY_F4);
     require(showDecisions && game.atDinner(game.selectedId()));
     capture("dinner");
@@ -993,7 +992,6 @@ void App::smoke(const fs::path& directory) {
     town = Neighborhood{};
     require(game.addResident({"Sam", false}) && game.addResident({"Bea"}) && game.addResident({"Lee", false}));
     require(game.buy(0, 2) && game.starter(true));
-    game.house.metric = true;
     for (int i = 0; i < 4; ++i)
         game.member(i).setAutonomy(Autonomy::Off);
     auto fixture = [&](Tool t) {
@@ -1007,8 +1005,7 @@ void App::smoke(const fs::path& directory) {
     require(game.interact(a, fixture(Tool::Shower)) && !game.interact(b, fixture(Tool::Shower)));
     require(game.cancelCurrent(a) && game.interact(b, fixture(Tool::Shower)));
     auto wall = game.house.walls.front();
-    require(game.build({Tool::WallPaint, wall.at, wall.at, 1, wall.alongX ? 0 : 3}) && game.undo() &&
-            game.redo());
+    require(game.build({Tool::WallPaint, wall.at, wall.at, 1}) && game.undo() && game.redo());
     for (int i = 0; i < 50 && game.member(b).moving(); ++i)
         game.tick(.25);
     require(game.member(b).busy() && game.member(c).queued() == 1);

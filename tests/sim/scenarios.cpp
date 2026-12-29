@@ -1,6 +1,6 @@
 #include "game.hpp"
 #include "sim/neighborhood.hpp"
-#include "layout.hpp"
+#include "../plans.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -61,7 +61,7 @@ void week(bool reload, bool extraSwitches) {
     auto& g = town.active;
     Game other;
     REQUIRE(g.buy(0, 0) && other.buy(0, 1));
-    REQUIRE(other.build({Tool::Counter, {7, 14}}));
+    REQUIRE(other.build(place(Tool::Counter, {7, 14})));
     g.current().setAutonomy(Autonomy::Off);
     other.current().setAutonomy(Autonomy::Off);
     g.funds = other.funds = 1000;
@@ -70,7 +70,7 @@ void week(bool reload, bool extraSwitches) {
     auto checkpoint = [&] {
         if (reload) REQUIRE(town.save(save.path) && town.load(save.path));
     };
-    REQUIRE(g.build({Tool::Plant, {2, 2}}) && g.funds == 955);
+    REQUIRE(g.build(place(Tool::Plant, {2, 2})) && g.funds == 955);
     REQUIRE(town.switchHome() && g.funds == 1000 && town.switchHome());
     town.advanceTo(day + 1380 * min);
     REQUIRE(g.hire(2) && g.work() && !g.work());
@@ -87,7 +87,7 @@ void week(bool reload, bool extraSwitches) {
     town.advanceTo(g.now() + 10 * min);
     REQUIRE(g.visiting() && g.guestId() == traveler && g.count() == 2 && g.controllable() == 1 && !g.select(1));
     REQUIRE(town.away().count() == 0 && g.funds == 1000);
-    REQUIRE(g.enqueue(g.selectedId(), {7, 14}, Offer::Cook));
+    REQUIRE(g.enqueue(g.selectedId(), at(7, 14), Offer::Cook));
     town.advanceTo(g.now() + 30 * min);
     REQUIRE(g.funds == 980 && g.meal.servings == 2);
     REQUIRE(g.socialize(1));
@@ -97,7 +97,7 @@ void week(bool reload, bool extraSwitches) {
     checkpoint();
     REQUIRE(town.visit());
     town.advanceTo(g.now() + 15 * min);
-    REQUIRE(g.selectedId() == traveler && g.house.objectAt({2, 2}) && g.count() == 1);
+    REQUIRE(g.selectedId() == traveler && g.house.objectAt(at(2, 2)) && g.count() == 1);
     REQUIRE(town.switchHome() && g.hire(0) && g.work());
     if (extraSwitches) REQUIRE(town.switchHome());
     town.advanceTo(g.now() + 240 * min);
@@ -167,7 +167,8 @@ void preferences() {
     REQUIRE(g.current().decision.find("Kai") != std::string::npos);
     REQUIRE(control.current().decision.find("Lee") != std::string::npos);
     Game chef;
-    REQUIRE(chef.buy(0, 0) && chef.build({Tool::Counter, {5, 10}}) && chef.build({Tool::Fridge, {7, 10}}));
+    REQUIRE(chef.buy(0, 0) && chef.build(place(Tool::Counter, {5, 10})) &&
+            chef.build(place(Tool::Fridge, {7, 10})));
     chef.current().cookingGoal = true;
     auto hungry = chef;
     hungry.current().hunger = 5;
@@ -178,18 +179,19 @@ void preferences() {
 }
 void dinnerForTwo() {
     Game g = pairHome();
-    REQUIRE(g.build({Tool::Counter, {5, 10}}) && g.build({Tool::Chair, {6, 9}}) &&
-            g.build({Tool::Chair, {7, 9}}));
-    REQUIRE(g.build({Tool::Table, {6, 8}}));
+    REQUIRE(g.build(place(Tool::Counter, {5, 10})) && g.build(place(Tool::Chair, {6, 9})) &&
+            g.build(place(Tool::Chair, {7, 9})));
+    REQUIRE(g.build(place(Tool::Table, {6, 8})));
     int before = g.funds;
-    REQUIRE(g.enqueue(g.selectedId(), {5, 10}, Offer::Cook) && g.funds == before - 20);
+    REQUIRE(g.enqueue(g.selectedId(), at(5, 10), Offer::Cook) && g.funds == before - 20);
     g.tick(8);
     TempSave save;
     REQUIRE(g.save(save.path) && g.load(save.path));
     g.advanceTo(g.now() + 1000000);
     REQUIRE(g.current().cookingXP == 1 && g.meal.servings == 2 && g.funds == before - 20);
-    REQUIRE(g.enqueue(g.member(0).id, {6, 9}, Offer::Dine));
-    REQUIRE(g.enqueue(g.member(1).id, {7, 9}, Offer::Dine));
+    REQUIRE(g.enqueue(g.member(0).id, at(6, 9), Offer::Dine));
+    REQUIRE(g.enqueue(g.member(1).id, at(7, 9), Offer::Dine));
+    g.tick(.1); // Both step up to their chairs.
     REQUIRE(!g.meal.servings && g.atDinner(g.selectedId()));
     g.tick(1);
     REQUIRE(g.save(save.path) && g.load(save.path));
@@ -203,14 +205,13 @@ void dinnerForTwo() {
     REQUIRE(g.save(save.path) && g.load(save.path));
     g.tick(41);
     REQUIRE(g.current().happyUntil < g.now() && g.current().memories.size() == 1 && g.friendship(1) == 12);
-    REQUIRE(g.enqueue(g.selectedId(), {5, 10}, Offer::Special) && g.cancelCurrent());
+    REQUIRE(g.enqueue(g.selectedId(), at(5, 10), Offer::Special) && g.cancelCurrent());
     REQUIRE(!g.meal.servings && g.current().cookingXP == 1);
 }
 void morning() {
     Game g;
     REQUIRE(g.addResident({"A"}) && g.addResident({"B"}) && g.addResident({"C"}));
     REQUIRE(g.buy(0, 2) && g.starter(true));
-    g.house.metric = true;
     for (int i = 0; i < 4; ++i)
         g.member(i).setAutonomy(Autonomy::Off);
     auto spot = [&](Tool type) {
@@ -220,11 +221,11 @@ void morning() {
     };
     auto first = g.member(0).id, second = g.member(1).id, sleeper = g.member(2).id, worker = g.member(3).id;
     REQUIRE(g.hire(worker, 0) && g.work(worker));
-    REQUIRE(g.interact(sleeper, spot(Tool::Bed)) && g.enqueue(sleeper, {0, 0}));
+    REQUIRE(g.interact(sleeper, spot(Tool::Bed)) && g.enqueue(sleeper, at(0, 0)));
     REQUIRE(g.interact(first, spot(Tool::Shower)) && !g.interact(second, spot(Tool::Shower)));
     REQUIRE(g.cancelCurrent(first) && g.interact(second, spot(Tool::Shower)));
     auto wall = g.house.walls.front();
-    REQUIRE(g.build({Tool::WallPaint, wall.at, wall.at, 1, wall.alongX ? 0 : 3}));
+    REQUIRE(g.build(edge(Tool::WallPaint, wall.at, wall.alongX ? 0 : 3, 1)));
     REQUIRE(g.undo() && g.redo());
     for (int i = 0; i < 50 && g.member(second).moving(); ++i)
         g.tick(.25);
@@ -240,33 +241,33 @@ void morning() {
 }
 void edits() {
     Game g;
-    REQUIRE(g.buy(0, 0) && g.build({Tool::Bed, {4, 10}}) && g.build({Tool::Fridge, {8, 10}}));
+    REQUIRE(g.buy(0, 0) && g.build(place(Tool::Bed, {4, 10})) && g.build(place(Tool::Fridge, {8, 10})));
     g.current().setAutonomy(Autonomy::Off);
-    REQUIRE(g.interact({5, 10}) && g.enqueue({8, 10}));
+    REQUIRE(g.interact(at(5, 10)) && g.enqueue(at(8, 10)));
     auto id = g.current().actionId();
-    auto preview = g.preview({Tool::Plant, {2, 2}});
-    REQUIRE(g.build({Tool::Wall, {0, 0}, {1, 0}}));
+    auto preview = g.preview(place(Tool::Plant, {2, 2}));
+    REQUIRE(g.build(wall(Tool::Wall, {0, 0}, {1, 0})));
     int funds = g.funds;
     REQUIRE(!g.apply(preview) && g.funds == funds);
-    REQUIRE(g.build({Tool::WallPaint, {0, 0}, {1, 0}, 1}));
+    REQUIRE(g.build(edge(Tool::WallPaint, {0, 0}, 0, 1)));
     REQUIRE(g.current().actionId() == id && g.current().busy() && g.current().queued() == 1);
     REQUIRE(g.undo() && g.redo() && g.current().actionId() == id);
-    REQUIRE(g.relocate({8, 10}, {9, 10}, 0) && g.current().queued() == 1);
-    REQUIRE(g.build({Tool::Sell, {9, 10}}) && !g.current().queued() && g.current().busy());
-    REQUIRE(g.relocate({4, 10}, {3, 10}, 0) && !g.current().busy());
-    REQUIRE(g.interact({3, 10}) && g.current().moving());
+    REQUIRE(g.moveItem(at(8, 10), place(Tool::Fridge, {9, 10}), true).valid && g.current().queued() == 1);
+    REQUIRE(g.build({Tool::Sell, at(9, 10)}) && !g.current().queued() && g.current().busy());
+    REQUIRE(g.moveItem(at(4, 10), place(Tool::Bed, {3, 10}), true).valid && !g.current().busy());
+    REQUIRE(g.interact(at(3, 10)) && g.current().moving());
     auto bed = g.current().objectId();
-    REQUIRE(g.relocate({3, 10}, {1, 10}, 0) && g.current().objectId() == bed);
+    REQUIRE(g.moveItem(at(3, 10), place(Tool::Bed, {1, 10}), true).valid && g.current().objectId() == bed);
     g.tick(3);
     REQUIRE(g.current().busy() && g.activeObject()->id == bed);
 }
 void reservations() {
     auto g = pairHome();
     auto first = g.member(0).id, second = g.member(1).id;
-    REQUIRE(g.build({Tool::Shower, {3, 10}}));
-    REQUIRE(g.interact(first, {3, 10}) && g.member(0).moving());
-    REQUIRE(!g.interact(second, {3, 10}) && g.cancelCurrent(first));
-    REQUIRE(g.interact(second, {3, 10}));
+    REQUIRE(g.build(place(Tool::Shower, {3, 10})));
+    REQUIRE(g.interact(first, at(3, 10)) && g.member(0).moving());
+    REQUIRE(!g.interact(second, at(3, 10)) && g.cancelCurrent(first));
+    REQUIRE(g.interact(second, at(3, 10)));
     auto id = g.member(1).actionId();
     g.tick(3);
     REQUIRE(g.member(1).busy());
@@ -276,9 +277,9 @@ void reservations() {
     REQUIRE(g.member(1).hygiene == 100 && g.member(0).hygiene < 90);
     REQUIRE(g.events.size() == 1 && g.events.front().action == id && !g.member(1).objectId());
     Game nap;
-    REQUIRE(nap.buy(0, 0) && nap.build({Tool::Bed, {4, 10}}));
+    REQUIRE(nap.buy(0, 0) && nap.build(place(Tool::Bed, {4, 10})));
     nap.current().energy = 50;
-    REQUIRE(nap.enqueue(nap.selectedId(), {5, 10}, Offer::Nap));
+    REQUIRE(nap.enqueue(nap.selectedId(), at(5, 10), Offer::Nap));
     REQUIRE(nap.current().busy() && nap.current().actionLeft() == 30);
     nap.tick(10);
     REQUIRE(nap.current().energy > 80 && nap.current().energy < 86);
@@ -341,9 +342,9 @@ struct Step {
     Cell point{};
 };
 Game replay(Game g, int focus) {
-    const Step script[] = {{0, 0, Order::Walk, {5, 10}},
+    const Step script[] = {{0, 0, Order::Walk, at(5, 10)},
                            {1, 1, Order::Shift},
-                           {3, 0, Order::Eat, {5, 9}},
+                           {3, 0, Order::Eat, at(5, 9)},
                            {30, 0, Order::Check},
                            {250, 1, Order::Check}};
     int last = 0;
@@ -380,6 +381,22 @@ void fixtures() {
         std::ofstream(save.path) << "DAYBLOOM " << v << "\n";
         REQUIRE(!next.load(save.path) && next.funds == 8000);
     }
+    // A home saved by the old tile-based editor, with three actions and a walk in progress. One of its
+    // two trees overlaps other furniture in world coordinates.
+    Game tiles;
+    REQUIRE(tiles.load(std::filesystem::path(SAVE_FIXTURES) / "tiles.sav") && tiles.count() == 4);
+    int busy = 0, walking = 0, queued = 0;
+    for (int i = 0; i < 4; ++i) {
+        busy += tiles.member(i).busy();
+        walking += tiles.member(i).moving();
+        queued += tiles.member(i).queued();
+    }
+    REQUIRE(busy == 3 && walking == 1 && queued == 7);
+    REQUIRE(tiles.house.objects.size() == 23 && tiles.funds == 90685 + price(Tool::Tree));
+    REQUIRE(tiles.save(save.path) && tiles.load(save.path) && tiles.house.objects.size() == 23);
+    tiles.speed = 3;
+    tiles.tick(5);
+    REQUIRE(tiles.save(save.path) && tiles.load(save.path));
     std::ofstream(save.path) << std::string(4194305, 'x');
     auto current = pairHome();
     REQUIRE(!current.load(save.path) && current.count() == 2);
@@ -391,11 +408,10 @@ void benchmark() {
         REQUIRE(base.addResident({"A"}) && base.addResident({"B"}) && base.addResident({"C"}));
         REQUIRE(base.buy(0, 2));
         if (scene == 1) {
-            REQUIRE(base.build({Tool::Room, {3, 3}, {6, 6}}));
-            REQUIRE(base.build({Tool::Fridge, {4, 4}}));
+            REQUIRE(base.build(area(Tool::Room, {3, 3}, {6, 6})));
+            REQUIRE(base.build(place(Tool::Fridge, {4, 4})));
         } else
             REQUIRE(base.starter(true));
-        base.house.metric = true;
         base.speed = 3;
         for (int i = 0; i < 4; ++i) {
             base.member(i).hunger = 5;
@@ -441,7 +457,7 @@ void simulationScenarios(bool measure) {
     timeline();
     conversation();
     auto start = pairHome();
-    REQUIRE(start.build({Tool::Fridge, {5, 9}}));
+    REQUIRE(start.build(place(Tool::Fridge, {5, 9})));
     auto a = replay(start, 0), b = replay(start, 1);
     REQUIRE(a.funds == b.funds && a.member(0).hunger == b.member(0).hunger);
     if (measure) benchmark();

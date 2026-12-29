@@ -16,7 +16,6 @@ bool Neighborhood::createNeighbor() {
     Game next;
     next.current().person = {"Sana", false, 2, 2, 1};
     if (!next.buy(active.world, (active.lot + 1) % 3) || !next.starter(true)) return false;
-    next.house.metric = true;
     return connect(std::move(next));
 }
 

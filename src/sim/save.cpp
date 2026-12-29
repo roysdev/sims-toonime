@@ -1,13 +1,17 @@
 #include "game.hpp"
+#include "layout.hpp"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <string_view>
 #include <set>
 namespace toon {
 namespace detail {
-bool inside(Cell p, int size);
-bool adjacentTo(const House&, Cell, const Object&);
+int balanceLimit(const Game&);
+float approachDistance(Cell here, const Object&);
+bool clearLine(const House&, Cell a, Cell b);
+bool fits(const House&, const Object&, int size);
 std::minstd_rand residentRandom(int, int, int);
 } // namespace detail
 using namespace detail;
@@ -69,7 +73,7 @@ bool Game::encode(std::ostream& out) const {
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 13\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
-        << house.metric << ' ' << house.regions.size() << '\n';
+        << "1 " << house.regions.size() << '\n'; // Homes saved with 0 here used whole tiles.
     for (const auto& r : house.regions)
         out << r.at.x << ' ' << r.at.z << ' ' << r.width << ' ' << r.depth << ' ' << int(r.type) << ' '
             << r.finish << '\n';
@@ -145,6 +149,42 @@ bool Game::load(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     return decode(in);
 }
+// Early homes positioned everything by whole tiles, which already line up in world coordinates.
+// Two things differ. A tree is wider than the tile it reserved, so refund any that now overlap
+// something. Residents also stood in the next tile, slightly too far from small furniture.
+void Game::convertTiles() {
+    for (auto it = house.objects.begin(); it != house.objects.end();) {
+        if (it->type != Tool::Tree || fits(house, *it, size())) {
+            ++it;
+            continue;
+        }
+        for (int i = 0; i < count(); ++i) {
+            auto& r = member(i);
+            if (r.object == it->id) r.interrupt();
+            std::erase_if(r.queue, [&](const auto& cmd) { return cmd.object == it->id; });
+        }
+        funds = std::min(balanceLimit(*this), funds + price(Tool::Tree));
+        it = house.objects.erase(it);
+    }
+    for (int i = 0; i < count(); ++i) {
+        auto& r = member(i);
+        const auto* item = house.find(r.object);
+        if (!item) continue;
+        Cell stand = r.moving() ? Cell{r.route.back().x + .5, r.route.back().z + .5} : Cell{r.x, r.z};
+        const Cell center = centerOf(*item);
+        const float gap = approachDistance(stand, *item);
+        if (gap <= 0 || gap > .3f) continue;
+        const float step = gap * 1.2f / std::hypot(center.x - stand.x, center.z - stand.z);
+        stand = {std::lerp(stand.x, center.x, step), std::lerp(stand.z, center.z, step)};
+        if (r.moving()) {
+            r.route.back() = {stand.x - .5f, stand.z - .5f};
+        } else {
+            r.x = stand.x;
+            r.z = stand.z;
+        }
+    }
+}
+
 bool Game::decode(std::istream& in, bool nested) {
     in.imbue(std::locale::classic());
     Game g;
@@ -171,8 +211,9 @@ bool Game::decode(std::istream& in, bool nested) {
         entries.resize(count);
         return true;
     };
+    bool world = false; // Coordinates in metres instead of tile numbers
     if (version >= 5) {
-        if (!(in >> g.house.metric) || !readCount(g.house.regions, 4096)) return false;
+        if (!(in >> world) || !readCount(g.house.regions, 4096)) return false;
         for (auto& r : g.house.regions) {
             int t;
             if (!(in >> r.at.x >> r.at.z >> r.width >> r.depth >> t >> r.finish)) return false;
@@ -182,7 +223,7 @@ bool Game::decode(std::istream& in, bool nested) {
     if (!readCount(g.house.floors, n * n)) return false;
     for (Cell& c : g.house.floors)
         if (!(in >> c.x >> c.z)) return false;
-    if (!readCount(g.house.walls, g.house.metric ? 8192 : 2 * n * (n + 1))) return false;
+    if (!readCount(g.house.walls, 8192)) return false;
     int tool;
     for (Wall& w : g.house.walls) {
         if (!(in >> w.at.x >> w.at.z >> w.alongX >> tool)) return false;
@@ -190,7 +231,7 @@ bool Game::decode(std::istream& in, bool nested) {
         if (version >= 4 && !(in >> w.finish)) return false;
         if (version >= 5 && !(in >> w.length >> w.angle)) return false;
     }
-    if (!readCount(g.house.objects, g.house.metric ? 4096 : n * n)) return false;
+    if (!readCount(g.house.objects, 4096)) return false;
     for (Object& o : g.house.objects) {
         if (!(in >> o.at.x >> o.at.z)) return false;
         if (version >= 7) {
@@ -249,7 +290,7 @@ bool Game::decode(std::istream& in, bool nested) {
             if (!(in >> tool)) return false;
             r.pending = tool == (version < 4 ? 12 : noActivity) ? Tool::Count : static_cast<Tool>(tool);
         }
-        if (!readCount(r.route, g.house.metric ? 16 * n * n + 1 : n * n)) return false;
+        if (!readCount(r.route, 16 * n * n + 1)) return false;
         for (Cell& c : r.route)
             if (!(in >> c.x >> c.z)) return false;
         // Versions 3-7 stored Auto care as 0 (Off) or 1 (Basic).
@@ -258,24 +299,25 @@ bool Game::decode(std::istream& in, bool nested) {
             if (!(in >> mode >> r.autonomyDelay >> r.useLeft >> r.target.x >> r.target.z) || mode < 0 ||
                 mode > (version >= 8 ? 2 : 1))
                 return false;
-        } else if (g.current().moving() && isFurniture(g.current().pending) &&
-                   inside(g.current().route.back(), n)) {
-            // Older saves stored only the item type and the resident's approach cell.
-            for (const auto& item : g.house.objects) {
-                if (item.type == g.current().pending && inside(item.at, n) &&
-                    adjacentTo(g.house, g.current().route.back(), item)) {
-                    g.current().target = item.at;
+        } else if (r.moving() && isFurniture(r.pending)) {
+            // Older saves stored only the item type and the tile next to it.
+            const Cell stand{r.route.back().x + .5, r.route.back().z + .5};
+            for (const auto& item : g.house.objects)
+                if (item.type == r.pending && approachDistance(stand, item) < .3f &&
+                    clearLine(g.house, stand, centerOf(item))) {
+                    r.target = item.at;
                     break;
                 }
-            }
         }
         r.mode = static_cast<Autonomy>(mode);
         if (version < 8) r.random = residentRandom(g.world, g.lot, i);
         if (version >= 4) {
             if (!(in >> r.partner.value >> r.joking) || !readCount(r.queue, 6)) return false;
             if (version >= 8 && !(in >> r.automatic >> r.random)) return false;
-            for (auto& cmd : r.queue)
+            for (auto& cmd : r.queue) {
                 if (!(in >> cmd.at.x >> cmd.at.z >> cmd.partner.value >> cmd.joke)) return false;
+                if (!world) cmd.at = {cmd.at.x + .5, cmd.at.z + .5};
+            }
             for (int j = 0; j < g.count(); ++j) {
                 int value;
                 if (!(in >> value) || value < 0 || value > 100) return false;
@@ -340,6 +382,7 @@ bool Game::decode(std::istream& in, bool nested) {
             }
         }
     }
+    if (!world) g.convertTiles();
     if (version >= 12) {
         auto& m = g.meal;
         auto& d = g.dinner;

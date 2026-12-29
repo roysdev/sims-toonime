@@ -28,7 +28,7 @@ bool contains(const Object& item, Cell point);
 bool contains(const Region& region, Cell point);
 bool obstructs(const Wall& wall, Cell a, Cell b);
 double arcLength(const Plan& plan);
-std::vector<Wall> freeEdges(const Plan& plan);
+std::vector<Wall> planWalls(const Plan& plan); // The runs a room, wall or curve would add
 // Each span has two outgoing directions, paired at i and i ^ 1. Clockwise
 // points to the next direction at the same corner, or itself at a free end.
 struct WallRay {
@@ -42,5 +42,6 @@ struct FloorStrip {
 };
 std::vector<FloorStrip> enclosedFloors(const House& house);
 Quote checkWallStart(const Game& game, Cell point);
-Quote evaluateFree(const Game& game, const Plan& plan, House& next);
+// Applies an edit to the given house and returns its price. The house is only usable if it's valid.
+Quote applyPlan(const Game& game, const Plan& plan, House& next);
 } // namespace toon

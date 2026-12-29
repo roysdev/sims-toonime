@@ -283,7 +283,6 @@ int gridRotation(float radians) {
 }
 
 Plan gridPlan(Plan p, int lotSize, bool quarterTiles) {
-    p.free = true; // Store corners and object centers in world space, including diagonal runs.
     p.onGrid = true;
     auto snap = [](Cell c, float subdivisions = 1.f) {
         return Cell{std::round(c.x * subdivisions) / subdivisions,
@@ -343,7 +342,7 @@ Wall wallSection(const Wall& w, const Plan& p) {
     return part;
 }
 Cell footprint(Tool type, int rotation) {
-    // Keep legacy anchors independent of trigonometric roundoff across platforms.
+    // Keep saved anchors independent of trigonometric roundoff across platforms.
     const int nearestQuarter = rotation >= 100 ? (rotation - 100 + 4500) / 9000 : (stepIndex(rotation) + 3) / 6;
     if (type == Tool::Bed || type == Tool::Sofa || type == Tool::Table || type == Tool::Dresser)
         return nearestQuarter % 2 ? Cell{1, 2} : Cell{2, 1};
@@ -412,7 +411,7 @@ double arcLength(const Plan& p) {
     const auto arc = makeArc(p);
     return arc.radius * std::abs(arc.sweep);
 }
-std::vector<Wall> freeEdges(const Plan& p) {
+std::vector<Wall> planWalls(const Plan& p) {
     Cell a = p.start, b = p.end;
     float x = std::min(a.x, b.x), z = std::min(a.z, b.z), width = std::abs(b.x - a.x),
           depth = std::abs(b.z - a.z);
@@ -536,7 +535,6 @@ std::vector<WallRay> wallGraph(const std::vector<Wall>& walls, bool includeHalfW
 // junction separates rooms sharing a wall and leaves the exterior winding negative.
 std::vector<FloorStrip> enclosedFloors(const House& house) {
     std::vector<FloorStrip> strips;
-    if (!house.metric) return strips;
     auto edges = wallGraph(house.walls, false);
     std::vector<bool> visited(edges.size());
     for (int start = 0; start < int(edges.size()); ++start) {
@@ -710,7 +708,7 @@ Quote checkWallStart(const Game& game, Cell point) {
     return wallClearance(game, game.house, {point, true, Tool::Wall, 0, 0});
 }
 
-Quote evaluateFree(const Game& game, const Plan& p, House& house) {
+Quote applyPlan(const Game& game, const Plan& p, House& house) {
     const int n = game.size();
     if (!n || !validPoint(p.start, n) || !validPoint(p.end, n)) return invalid("Keep the edit inside the lot.");
     if (isFurniture(p.tool) ? !validRotation(p.rotation) : (p.rotation < 0 || p.rotation > 3))
@@ -826,7 +824,7 @@ Quote evaluateFree(const Game& game, const Plan& p, House& house) {
     const bool curved = t == Tool::Curve;
     if (curved && (length(b - a) < .1f || !makeArc(p).fits(n)))
         return invalid("Drag a curved wall inside the lot.");
-    const auto runs = freeEdges(p);
+    const auto runs = planWalls(p);
     const double arcPerSpan = curved && !runs.empty() ? arcLength(p) / runs.size() : 0;
     double amount = 0;
     for (const auto& w : runs) {

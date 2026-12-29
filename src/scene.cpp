@@ -1121,7 +1121,7 @@ void runner(Mesh model, const House& house, const Object& item) {
         for (float z : {.55f, 1.22f}) {
             V p = model.origin + model.axes * V{x, 0, z};
             Cell point{p.x, p.z}, cell{std::floor(p.x), std::floor(p.z)};
-            if (house.objectAt(house.metric ? point : cell)) return;
+            if (house.objectAt(point)) return;
             bool floor = std::find(house.floors.begin(), house.floors.end(), cell) != house.floors.end();
             for (const auto& region : house.regions)
                 if ((region.type == Tool::Room || region.type == Tool::Floor) && contains(region, point))
@@ -1299,9 +1299,7 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
             auto d = objectSize(item->type);
             outline(atObject(m, *item), {0, .022f, 0}, d.x, d.z, view.preview ? coral : gold, .045f);
         } else {
-            const float offset = g.house.metric ? 0.f : .5f;
-            Cell p{hover->x + offset, hover->z + offset};
-            outline(m, {p.x, .034f, p.z}, .48f, .48f, white, .036f);
+            outline(m, {hover->x, .034f, hover->z}, .48f, .48f, white, .036f);
         }
         return;
     }
@@ -1316,27 +1314,20 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
         m.stem({plan.start.x, .16f, plan.start.z}, {plan.end.x, .16f, plan.end.z}, .027f, color);
         return;
     }
-    if (plan.onGrid && (tool == Tool::Wall || tool == Tool::Room || tool == Tool::HalfWall ||
-                        tool == Tool::Fence || tool == Tool::Curve)) {
+    if (tool == Tool::Wall || tool == Tool::Room || tool == Tool::HalfWall || tool == Tool::Fence ||
+        tool == Tool::Curve) {
         for (auto p : {plan.start, plan.end})
             m.coated(Surface::Emissive).puff({p.x, .09f, p.z}, V(.095f), color, 8, 4);
         if (plan.start == plan.end) return;
-    } else if (plan.free && (tool == Tool::Wall || tool == Tool::Room || tool == Tool::Curve)) {
-        for (auto& w : g.house.walls)
-            for (auto c : {w.at, wallEnd(w)})
-                if ((std::abs(c.x - plan.end.x) < .001f || std::abs(c.z - plan.end.z) < .001f) &&
-                    std::hypot(c.x - plan.end.x, c.z - plan.end.z) > .08f)
-                    m.stem({c.x, .06f, c.z}, {plan.end.x, .06f, plan.end.z}, .011f, gold);
     }
-    auto spans = plan.free ? freeEdges(plan) : edges(plan);
+    auto spans = planWalls(plan);
     if (tool == Tool::Room || tool == Tool::Wall || tool == Tool::HalfWall || tool == Tool::Curve) {
         const int count = int(spans.size());
         spans.insert(spans.end(), g.house.walls.begin(), g.house.walls.end());
         wallPreview(m, spans, count, .151f, .291f, .228f, color);
         spans.clear();
     }
-    if (plan.free &&
-        (tool == Tool::WallPaint || tool == Tool::Window || tool == Tool::Door || tool == Tool::Sell)) {
+    if (tool == Tool::WallPaint || tool == Tool::Window || tool == Tool::Door || tool == Tool::Sell) {
         float best = .32f;
         for (const auto& wall : g.house.walls) {
             auto frame = atWall(m, wall);
@@ -1369,9 +1360,7 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
     if (isFurniture(tool)) {
         Cell f = footprint(tool, plan.rotation);
         auto d = objectSize(tool);
-        Object sample{plan.start, tool, plan.rotation};
-        if (plan.free) sample.at = {plan.start.x - f.x * .5f, plan.start.z - f.z * .5f};
-        auto ghost = atObject(m, sample);
+        auto ghost = atObject(m, {{plan.start.x - f.x * .5f, plan.start.z - f.z * .5f}, tool, plan.rotation});
         const auto [width, depth] = placementSize(tool);
         ghost.alpha = .67f;
         ghost.tile({0, .017f, 0}, width, depth, color);
@@ -1396,10 +1385,9 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
         ghost.tri({-.16f, .025f, front}, {.16f, .025f, front}, {0, .025f, front + .175f}, color);
     } else if (tool == Tool::Room || tool == Tool::Floor || tool == Tool::Pool || tool == Tool::Ground ||
                tool == Tool::FloorPaint) {
-        float extra = plan.free ? 0.f : 1.f;
-        float w = std::abs(plan.start.x - plan.end.x) + extra;
-        float d = std::abs(plan.start.z - plan.end.z) + extra;
-        V center{(plan.start.x + plan.end.x + extra) * .5f, .032f, (plan.start.z + plan.end.z + extra) * .5f};
+        float w = std::abs(plan.start.x - plan.end.x);
+        float d = std::abs(plan.start.z - plan.end.z);
+        V center{(plan.start.x + plan.end.x) * .5f, .032f, (plan.start.z + plan.end.z) * .5f};
         outline(m, center, w, d, color, .079f);
         V swatch = color;
         if (view.valid && tool == Tool::FloorPaint) {
@@ -1475,8 +1463,7 @@ void drawItem(std::vector<Vertex>& vertices, Tool type) {
     if (isFurniture(type)) {
         furniture(m, type);
     } else if (type == Tool::Curve) {
-        drawWalls(m, {.walls = freeEdges({Tool::Curve, {0, 0}, {3, 0}, 2, 0, true})}, {.fullWalls = true},
-                  false);
+        drawWalls(m, {.walls = planWalls({Tool::Curve, {0, 0}, {3, 0}, 2})}, {.fullWalls = true}, false);
     } else if (type == Tool::Room) {
         drawWalls(m, {.walls = {{{-.5f, -.5f}, true, Tool::Window}, {{-.5f, -.5f}, false, Tool::Wall}}},
                   {.fullWalls = true}, false);

@@ -114,7 +114,7 @@ struct Object {
     int rotation;
     ObjectId id;
     bool operator==(const Object&) const = default;
-}; // Nominal footprint anchor. Use rotateBy for metric angles.
+}; // Anchored at the corner of its nominal footprint. Turn it with rotateBy.
 struct Region {
     Cell at;
     float width, depth;
@@ -123,7 +123,6 @@ struct Region {
     bool operator==(const Region&) const = default;
 };
 struct House {
-    bool metric = false;
     std::vector<Region> regions;
     struct Surface {
         Cell at;
@@ -133,7 +132,6 @@ struct House {
     };
     std::vector<Surface> surfaces;
     int floorFinish(Cell c) const;
-    int groundFinish(Cell c) const;
     bool poolAt(Cell c) const;
     std::vector<Cell> floors;
     std::vector<Wall> walls;
@@ -141,19 +139,17 @@ struct House {
     const Object* find(ObjectId id) const;
     const Object* objectAt(Cell c) const;
     const Object* atAnchor(Cell anchor) const;
-    const Wall* wallAt(Cell c, int side) const;
+    const Wall* wallAt(Cell tile, int side) const; // One-metre walls on -Z, +X, +Z, -X
     bool operator==(const House&) const = default;
 };
 
+// An edit in world coordinates. Furniture and openings only use the start.
 struct Plan {
     Tool tool = Tool::Room;
-    Cell start{}, end = start; // Inclusive cell bounds. Single placements use start.
-    int rotation = 0;
-    int side = 0; // -Z, +X, +Z, -X. Wall drag follows the starting edge.
-    bool free = false;
+    Cell start{}, end = start;
+    int rotation = 0; // Also selects a finish or the shape of a curve
     bool editCorner = false, rotateDrag = false, onGrid = false;
 };
-std::vector<Wall> edges(const Plan& plan);
 struct Quote {
     bool valid;
     int cost;
@@ -335,9 +331,7 @@ class Game {
     bool apply(const Preview&);
     Quote quote(const Plan& plan) const;
     bool build(const Plan& plan);
-    Quote relocateQuote(Cell source, Cell destination, int rotation) const;
-    bool relocate(Cell source, Cell destination, int rotation);
-    Quote moveFree(Cell source, Plan p, bool commitIt = false);
+    Quote moveItem(Cell source, Plan plan, bool commitIt = false);
     Quote starterQuote(bool furnished = false) const;
     bool starter(bool furnished = false);
     bool undo();
@@ -378,6 +372,7 @@ class Game {
     bool background = false;
     bool encode(std::ostream&) const;
     bool decode(std::istream&, bool nested = false);
+    void convertTiles();
     SimTime requestTime(double seconds);
     std::optional<Cell> arrivalPoint() const;
     std::map<std::pair<ResidentId, ResidentId>, int> friends;
@@ -405,16 +400,13 @@ class Game {
     void completeMealAction(Resident&);
     void updateDinner();
     Quote evaluate(const Plan& plan, House& next) const;
-    Quote place(Object item, House& next) const;
-    Quote evaluateMove(Cell source, Cell destination, int rotation, House& next) const;
     Quote evaluateStarter(House& next, bool furnished) const;
     void commit(House&& next, int cost);
     bool restore(std::deque<Edit>& from, std::deque<Edit>& to);
     bool chooseActivity(Resident& actor);
     bool wander(Resident& actor);
     bool navigate(Resident& actor, Command cmd, bool fromAI = false);
-    bool navigateGrid(Resident& actor, Cell goal, const Object* object);
-    bool navigateMetric(Resident& actor, Cell goal, const Object* item, int partnerIndex);
+    bool findRoute(Resident& actor, Cell goal, const Object* item, int partnerIndex);
     void arrive(Resident& actor);
     void finishUse(Resident& actor);
     void finishShift(Resident& actor);

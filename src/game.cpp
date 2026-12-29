@@ -68,7 +68,6 @@ constexpr Item catalog[] = {{"Room", 60},
                             {"Curved wall", 90}};
 static_assert(std::size(catalog) == static_cast<int>(Tool::Count));
 constexpr int maxFunds = 1'000'000'000;
-constexpr std::array<Cell, 4> offsets{{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
 
 bool wallLine(Tool t) {
     return t == Tool::Wall || t == Tool::HalfWall || t == Tool::Fence;
@@ -109,44 +108,9 @@ int balanceLimit(const Game& game) {
     return limit;
 }
 
-Wall edge(Cell c, int side, Tool type) {
-    return {{c.x + (side == 1), c.z + (side == 2)}, side % 2 == 0, type};
-}
-
-bool sameEdge(const Wall& a, const Wall& b) {
-    return a.at == b.at && a.alongX == b.alongX;
-}
-
-bool occupies(const Object& object, Cell c) {
-    Cell span = footprint(object.type, object.rotation);
-    return c.x >= object.at.x && c.z >= object.at.z && c.x < object.at.x + span.x && c.z < object.at.z + span.z;
-}
-
-// Two-cell furniture cannot straddle a wall, even if that wall has a door.
-bool splitsObject(const House& house, const Wall& wall) {
-    const auto* object = house.objectAt(wall.at);
-    Cell other = wall.at;
-    if (wall.alongX)
-        --other.z;
-    else
-        --other.x;
-    return object && occupies(*object, other);
-}
-
-bool blocked(const House& house, Cell c, int side) {
-    const Wall* wall = house.wallAt(c, side);
-    return wall && wall->type != Tool::Door;
-}
-
 Cell neighbor(Cell c, int side) {
+    constexpr Cell offsets[] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
     return {c.x + offsets[side].x, c.z + offsets[side].z};
-}
-
-bool adjacentTo(const House& house, Cell c, const Object& target) {
-    for (int side = 0; side < 4; ++side) {
-        if (occupies(target, neighbor(c, side)) && !blocked(house, c, side)) return true;
-    }
-    return false;
 }
 
 float separation(Cell a, Cell b) {
@@ -189,8 +153,17 @@ float approachDistance(Cell here, const Object& item) {
 bool inReach(const House& house, Cell here, const Object& item) {
     return approachDistance(here, item) == 0 && clearLine(house, here, centerOf(item));
 }
+// Whether an item stays on the lot, out of the water and clear of other furniture.
+bool fits(const House& house, const Object& item, int size) {
+    const Cell center = centerOf(item), span = dimensions(item.type, item.rotation);
+    const auto within = [size](float middle, float width) {
+        return middle - width * .5f >= -.001f && middle + width * .5f <= size + .001f;
+    };
+    return within(center.x, span.x) && within(center.z, span.z) && !poolOverlap(house, item) &&
+           std::none_of(house.objects.begin(), house.objects.end(),
+                        [&](const Object& other) { return &other != &item && furnitureOverlap(other, item); });
+}
 bool canTalk(const House& house, const Resident& a, const Resident& b) {
-    if (!house.metric) return adjacentTo(house, a.cell(), {b.cell(), Tool::Count, 0});
     return separation({a.x, a.z}, {b.x, b.z}) <= 1.45f && clearLine(house, {a.x, a.z}, {b.x, b.z});
 }
 
@@ -372,59 +345,22 @@ const Object* House::atAnchor(Cell anchor) const {
 }
 
 const Object* House::objectAt(Cell c) const {
-    if (metric) {
-        for (const auto& object : objects)
-            if (contains(object, c)) return &object;
-        return nullptr;
-    }
     for (const auto& object : objects)
-        if (occupies(object, c)) return &object;
+        if (contains(object, c)) return &object;
     return nullptr;
 }
 
-const Wall* House::wallAt(Cell c, int side) const {
-    Wall key = edge(c, side, Tool::Wall);
+const Wall* House::wallAt(Cell tile, int side) const {
+    const Cell at{tile.x + (side == 1), tile.z + (side == 2)};
     for (const auto& wall : walls)
-        if (sameEdge(wall, key)) return &wall;
+        if (wall.at == at && wall.alongX == (side % 2 == 0)) return &wall;
     return nullptr;
-}
-
-std::vector<Wall> edges(const Plan& plan) {
-    const auto [x0, x1] = std::minmax(plan.start.x, plan.end.x);
-    const auto [z0, z1] = std::minmax(plan.start.z, plan.end.z);
-    std::vector<Wall> result;
-    if (plan.tool == Tool::Door || plan.tool == Tool::Window || plan.tool == Tool::WallPaint) {
-        result.push_back(edge(plan.start, plan.side, plan.tool));
-    } else if (plan.tool == Tool::Room) {
-        for (int x = x0; x <= x1; ++x) {
-            result.push_back(edge({x, z0}, 0, Tool::Wall));
-            result.push_back(edge({x, z1}, 2, Tool::Wall));
-        }
-        for (int z = z0; z <= z1; ++z) {
-            result.push_back(edge({x1, z}, 1, Tool::Wall));
-            result.push_back(edge({x0, z}, 3, Tool::Wall));
-        }
-    } else if (wallLine(plan.tool)) {
-        if (plan.side % 2 == 0) {
-            for (int x = x0; x <= x1; ++x)
-                result.push_back(edge({x, plan.start.z}, plan.side, plan.tool));
-        } else {
-            for (int z = z0; z <= z1; ++z)
-                result.push_back(edge({plan.start.x, z}, plan.side, plan.tool));
-        }
-    }
-    return result;
 }
 
 int House::floorFinish(Cell c) const {
     for (auto& s : surfaces)
         if (s.at == c && s.type == Tool::FloorPaint) return s.finish;
     return 0;
-}
-int House::groundFinish(Cell c) const {
-    for (auto& s : surfaces)
-        if (s.at == c && s.type == Tool::Ground) return s.finish;
-    return -1;
 }
 bool House::poolAt(Cell c) const {
     return std::any_of(surfaces.begin(), surfaces.end(),
@@ -493,7 +429,7 @@ void Game::reconcile(const House& old) {
                 r.message = "Queued object was sold.";
                 return true;
             }
-            cmd.at = house.metric ? centerOf(*item) : item->at;
+            cmd.at = centerOf(*item);
             return false;
         });
         if (!r.moving() && !r.busy()) continue;
@@ -501,28 +437,19 @@ void Game::reconcile(const House& old) {
         auto* before = old.find(r.object);
         bool ok =
             !r.object || (target && before && target->at == before->at && target->rotation == before->rotation);
-        Cell from = house.metric ? Cell{r.x, r.z} : r.cell();
+        Cell from{r.x, r.z};
         for (auto cell : r.route) {
             if (!ok) break;
-            if (house.metric) {
-                Cell end{cell.x + .5, cell.z + .5};
-                ok = vacant(house, end) && clearWalk(house, from, end);
-                from = end;
-            } else {
-                bool connected = from == cell;
-                for (int side = 0; side < 4; ++side)
-                    if (neighbor(from, side) == cell && !blocked(house, from, side)) connected = true;
-                ok = connected && !house.poolAt(cell) && !house.objectAt(cell);
-                from = cell;
-            }
+            const Cell end{cell.x + .5, cell.z + .5};
+            ok = vacant(house, end) && clearWalk(house, from, end);
+            from = end;
         }
-        if (ok && target) ok = house.metric ? inReach(house, from, *target) : adjacentTo(house, from, *target);
+        if (ok && target) ok = inReach(house, from, *target);
         if (ok && r.intent == Offer::Dine && r.busy()) ok = target && tableAt(*target) == r.table;
         if (ok && r.partner && r.busy()) ok = canTalk(house, r, member(r.partner));
         if (ok) continue;
         if (r.moving() && (!r.object || target)) {
-            Cell end = r.route.back();
-            if (house.metric) end = {end.x + .5, end.z + .5};
+            const Cell end{r.route.back().x + .5, r.route.back().z + .5};
             Command cmd{end, r.partner, r.joking, r.intent, r.object, !r.partner && !r.object};
             if (navigate(r, cmd, r.automatic)) continue;
         }
@@ -563,40 +490,7 @@ bool Game::buy(int worldIndex, int lotIndex) {
     return true;
 }
 
-Quote Game::place(Object item, House& next) const {
-    if (!inside(item.at, size())) return {false, 0, "Keep furniture inside your lot."};
-    if (item.rotation < 0 || item.rotation > 3) return {false, 0, "Invalid orientation."};
-    const Cell span = footprint(item.type, item.rotation);
-    for (int dx = 0; dx < span.x; ++dx) {
-        for (int dz = 0; dz < span.z; ++dz) {
-            Cell c{item.at.x + dx, item.at.z + dz};
-            if (!inside(c, size())) return {false, 0, "Item extends outside your lot."};
-            if (occupied(c)) return {false, 0, "Move your resident first."};
-            if (next.poolAt(c)) return {false, 0, "Water blocks this item."};
-            if (next.objectAt(c)) return {false, 0, "That space is occupied."};
-            if ((dx && next.wallAt(c, 3)) || (dz && next.wallAt(c, 0)))
-                return {false, 0, "A wall blocks this item."};
-        }
-    }
-    next.objects.push_back(item);
-    return {true, 0, {}};
-}
-
-Quote Game::evaluateMove(Cell source, Cell destination, int rotation, House& next) const {
-    const auto* item = house.objectAt(source);
-    if (!item) return {false, 0, "Choose a piece of furniture."};
-    if (item->at == destination && item->rotation == rotation) return {false, 0, "Move or rotate this item."};
-    next = house;
-    std::erase_if(next.objects, [&](const Object& o) { return o.at == item->at; });
-    return place({destination, item->type, rotation, item->id}, next);
-}
-
-Quote Game::relocateQuote(Cell source, Cell destination, int rotation) const {
-    House next;
-    return evaluateMove(source, destination, rotation, next);
-}
-
-Quote Game::moveFree(Cell source, Plan plan, bool commitIt) {
+Quote Game::moveItem(Cell source, Plan plan, bool commitIt) {
     auto reject = [&](const char* reason) {
         if (commitIt) current().message = reason;
         return Quote{false, 0, reason};
@@ -605,15 +499,11 @@ Quote Game::moveFree(Cell source, Plan plan, bool commitIt) {
     if (!item) item = house.objectAt(source);
     if (!item) return reject("Choose a piece of furniture.");
     plan.tool = item->type;
-    plan.free = true;
-    const auto span = footprint(item->type, item->rotation);
-    if (item->rotation == plan.rotation && std::abs(item->at.x + span.x * .5f - plan.start.x) < .001f &&
-        std::abs(item->at.z + span.z * .5f - plan.start.z) < .001f)
+    if (item->rotation == plan.rotation && separation(centerOf(*item), plan.start) < .001f)
         return reject("Move or rotate this item.");
     House next = house;
-    next.metric = true;
-    std::erase_if(next.objects, [&](const Object& o) { return o.at == item->at; });
-    auto q = evaluateFree(*this, plan, next);
+    next.objects.erase(next.objects.begin() + (item - house.objects.data()));
+    auto q = applyPlan(*this, plan, next);
     q.cost = 0;
     if (commitIt) {
         if (q.valid) {
@@ -626,127 +516,14 @@ Quote Game::moveFree(Cell source, Plan plan, bool commitIt) {
     return q;
 }
 
-bool Game::relocate(Cell source, Cell destination, int rotation) {
-    House next;
-    const auto result = evaluateMove(source, destination, rotation, next);
-    if (!result.valid) {
-        current().message = result.message;
-        return false;
-    }
-    commit(std::move(next), 0);
-    current().message = "Furniture moved.";
-    return true;
-}
-
-Quote Game::evaluate(const Plan& p, House& next) const {
-    if (p.free) {
-        if (!size()) return {false, 0, "Choose a lot first."};
-        next = house;
-        next.metric = true;
-        auto q = evaluateFree(*this, p, next);
-        if (q.valid && q.cost > funds) return {false, q.cost, "Not enough household funds."};
-        if (q.valid && static_cast<long long>(funds) - q.cost > balanceLimit(*this))
-            return {false, q.cost, "Household funds limit reached."};
-        return q;
-    }
-    const bool drag = p.tool == Tool::Room || wallLine(p.tool) || p.tool == Tool::Floor || surface(p.tool);
-    if (!inside(p.start, size()) || (drag && !inside(p.end, size())))
-        return {false, 0, "Keep construction inside your lot."};
-    if (p.rotation < 0 || p.rotation > 3 || p.side < 0 || p.side > 3) return {false, 0, "Invalid orientation."};
-
+Quote Game::evaluate(const Plan& plan, House& next) const {
+    if (!size()) return {false, 0, "Choose a lot first."};
     next = house;
-    int cost = 0;
-    bool changed = false;
-    if (p.tool == Tool::Sell) {
-        if (const auto* item = house.objectAt(p.start)) {
-            cost = -price(item->type) * 4 / 5;
-            std::erase_if(next.objects, [&](const Object& o) { return o.at == item->at; });
-        } else if (const auto* wall = house.wallAt(p.start, p.side)) {
-            std::erase_if(next.walls, [&](const Wall& w) { return sameEdge(w, *wall); });
-        } else if (std::erase(next.floors, p.start)) {
-            std::erase_if(next.surfaces,
-                          [&](const auto& s) { return s.at == p.start && s.type == Tool::FloorPaint; });
-        } else if (house.poolAt(p.start)) {
-            std::erase_if(next.surfaces,
-                          [&](const auto& s) { return s.at == p.start && s.type == Tool::Pool; });
-        } else if (!std::erase_if(next.surfaces, [&](const auto& s) { return s.at == p.start; })) {
-            return {false, 0, "Select an item, edge or floor to remove."};
-        }
-        changed = true;
-    } else if (isFurniture(p.tool)) {
-        const auto result = place({p.start, p.tool, p.rotation}, next);
-        if (!result.valid) return result;
-        cost = price(p.tool);
-        changed = true;
-    } else {
-        for (const Wall& segment : edges(p)) {
-            auto existing = std::find_if(next.walls.begin(), next.walls.end(),
-                                         [&](const Wall& w) { return sameEdge(w, segment); });
-            if (wallLine(segment.type)) {
-                if (existing != next.walls.end()) {
-                    // Charge only the added structural value when raising a low wall.
-                    if (wallLine(existing->type) && price(segment.type) > price(existing->type)) {
-                        cost += price(segment.type) - price(existing->type);
-                        existing->type = segment.type;
-                        changed = true;
-                    }
-                    continue;
-                }
-                if (splitsObject(house, segment)) return {false, 0, "Furniture blocks this wall."};
-                next.walls.push_back(segment);
-            } else if (segment.type == Tool::WallPaint) {
-                if (existing == next.walls.end()) return {false, 0, "Select a wall to paint."};
-                if (existing->finish == p.rotation) continue;
-                existing->finish = p.rotation;
-            } else {
-                if (existing == next.walls.end()) return {false, 0, "Select a wall edge."};
-                if (existing->type == Tool::HalfWall || existing->type == Tool::Fence)
-                    return {false, 0, "Choose a full wall."};
-                if (existing->type == segment.type) continue;
-                existing->type = segment.type;
-            }
-            cost += price(segment.type);
-            changed = true;
-        }
-        if (p.tool == Tool::Room || p.tool == Tool::Floor || surface(p.tool)) {
-            const auto [x0, x1] = std::minmax(p.start.x, p.end.x);
-            const auto [z0, z1] = std::minmax(p.start.z, p.end.z);
-            for (int fx = x0; fx <= x1; ++fx) {
-                for (int fz = z0; fz <= z1; ++fz) {
-                    Cell tile{fx, fz};
-                    bool floored =
-                        std::find(house.floors.begin(), house.floors.end(), tile) != house.floors.end();
-                    if (house.poolAt(tile)) {
-                        if (p.tool == Tool::Pool) continue;
-                        return {false, 0, "Remove the pool first."};
-                    }
-                    if (surface(p.tool)) {
-                        if ((p.tool == Tool::FloorPaint) != floored)
-                            return {false, 0, "Select the correct surface."};
-                        if (p.tool == Tool::Pool && (house.objectAt(tile) || occupied(tile)))
-                            return {false, 0, "Clear the pool area first."};
-                        if ((p.tool == Tool::FloorPaint && house.floorFinish(tile) == p.rotation) ||
-                            (p.tool == Tool::Ground && house.groundFinish(tile) == p.rotation))
-                            continue;
-                        std::erase_if(next.surfaces,
-                                      [&](const auto& s) { return s.at == tile && s.type == p.tool; });
-                        next.surfaces.push_back({tile, p.tool, p.rotation});
-                        cost += price(p.tool);
-                        changed = true;
-                        continue;
-                    }
-                    if (floored) continue;
-                    next.floors.push_back(tile);
-                    if (p.tool == Tool::Floor) cost += price(p.tool);
-                    changed = true;
-                }
-            }
-        }
-    }
-    if (!changed) return {false, 0, "Already built here."};
-    if (cost > funds) return {false, cost, "Not enough household funds."};
-    if (funds - cost > balanceLimit(*this)) return {false, cost, "Household funds limit reached."};
-    return {true, cost, {}};
+    auto q = applyPlan(*this, plan, next);
+    if (q.valid && q.cost > funds) return {false, q.cost, "Not enough household funds."};
+    if (q.valid && static_cast<long long>(funds) - q.cost > balanceLimit(*this))
+        return {false, q.cost, "Household funds limit reached."};
+    return q;
 }
 
 Game::Preview Game::preview(const Plan& plan) const {
@@ -801,60 +578,64 @@ Quote Game::evaluateStarter(House& next, bool furnished) const {
         !house.regions.empty())
         return {false, 0, "The starter home needs an empty lot."};
 
-    // Build a furnished 8 by 7 cottage in a scratch state. Reuse the placement rules
-    // and shared-wall pricing, then check affordability once for the entire package.
-    Game preview;
-    preview.world = world;
-    preview.lot = lot;
-    preview.residents = residents;
-    for (int i = 0; i < count(); ++i) {
-        preview.member(i).x = member(i).x;
-        preview.member(i).z = member(i).z;
-    }
-    preview.funds = maxFunds;
-    std::vector<Plan> cottage = {{Tool::Room, {0, 0}, {4, 2}}, // Bedroom
-                                 {Tool::Room, {5, 0}, {7, 2}}, // Bathroom
-                                 {Tool::Room, {0, 3}, {7, 6}}, // Living room
-                                 {Tool::Door, {3, 2}, {}, 0, 2},
-                                 {Tool::Door, {6, 2}, {}, 0, 2},
-                                 {Tool::Door, {4, 6}, {}, 0, 2},
-                                 {Tool::Window, {1, 0}, {}, 0, 0},
-                                 {Tool::Window, {7, 1}, {}, 0, 1},
-                                 {Tool::Window, {1, 6}, {}, 0, 2},
-                                 {Tool::Window, {7, 4}, {}, 0, 1},
-                                 {Tool::Window, {0, 4}, {}, 0, 3},
-                                 {Tool::Bed, {0, 1}},
-                                 {Tool::Plant, {4, 0}},
-                                 {Tool::Shower, {7, 0}},
-                                 {Tool::Sofa, {0, 4}, {}, 1},
-                                 {Tool::Fridge, {7, 3}, {}, 0},
-                                 {Tool::Desk, {2, 3}}};
-    if (furnished)
-        cottage.insert(cottage.end(), {{Tool::Toilet, {5, 0}},
-                                       {Tool::Sink, {5, 2}, {}, 2},
-                                       {Tool::Dresser, {2, 0}},
-                                       {Tool::Bed, {0, 2}},
-                                       {Tool::Table, {5, 5}},
-                                       {Tool::Chair, {5, 4}},
-                                       {Tool::Bookcase, {0, 3}},
-                                       {Tool::Counter, {7, 4}, {}, 3},
-                                       {Tool::Lamp, {1, 6}},
-                                       {Tool::Flowers, {0, 7}},
-                                       {Tool::Tree, {7, 7}}});
-    const auto center = [n = size()](Cell c) { return Cell{c.x + (n - 8) / 2, c.z + (n - 7) / 2}; };
+    // An 8 by 7 m cottage. One wall and floor tile per metre keeps every panel separately
+    // editable and lets a single roof cover the three rooms.
+    const Cell corner{(size() - 8) / 2, (size() - 7) / 2};
+    next = {};
     int cost = 0;
-    for (Plan plan : cottage) {
-        plan.start = center(plan.start);
-        plan.end = center(plan.end);
-        House step;
-        const Quote result = preview.evaluate(plan, step);
+    auto wall = [&](float x, float z, bool alongX) {
+        const Cell at{corner.x + x, corner.z + z};
+        for (const auto& w : next.walls)
+            if (w.at == at && w.alongX == alongX) return; // Rooms share this one.
+        next.walls.push_back({at, alongX, Tool::Wall});
+        cost += price(Tool::Wall);
+    };
+    struct {
+        int x0, z0, x1, z1;
+    } constexpr rooms[] = {{0, 0, 5, 3}, {5, 0, 8, 3}, {0, 3, 8, 7}}; // Bedroom, bathroom, living room
+    for (const auto& room : rooms) {
+        for (int x = room.x0; x < room.x1; ++x) {
+            wall(x, room.z0, true);
+            wall(x, room.z1, true);
+        }
+        for (int z = room.z0; z < room.z1; ++z) {
+            wall(room.x1, z, false);
+            wall(room.x0, z, false);
+        }
+        for (int x = room.x0; x < room.x1; ++x)
+            for (int z = room.z0; z < room.z1; ++z)
+                next.floors.push_back({corner.x + x, corner.z + z});
+    }
+    struct Fitting {
+        Tool type;
+        Cell at; // The middle of an opening or piece of furniture
+        int rotation = 0;
+    };
+    std::vector<Fitting> fittings = {
+        {Tool::Door, {3.5, 3}},     {Tool::Door, {6.5, 3}},    {Tool::Door, {4.5, 7}},
+        {Tool::Window, {1.5, 0}},   {Tool::Window, {8, 1.5}},  {Tool::Window, {1.5, 7}},
+        {Tool::Window, {8, 4.5}},   {Tool::Window, {0, 4.5}},  {Tool::Bed, {1, 1.5}},
+        {Tool::Plant, {4.5, .5}},   {Tool::Shower, {7.5, .5}}, {Tool::Sofa, {.5, 5}, 1},
+        {Tool::Fridge, {7.5, 3.5}}, {Tool::Desk, {2.5, 3.5}}};
+    if (furnished)
+        fittings.insert(fittings.end(), {{Tool::Toilet, {5.5, .5}},
+                                         {Tool::Sink, {5.5, 2.5}, 2},
+                                         {Tool::Dresser, {3, .5}},
+                                         {Tool::Bed, {1, 2.5}},
+                                         {Tool::Table, {6, 5.5}},
+                                         {Tool::Chair, {5.5, 4.5}},
+                                         {Tool::Bookcase, {.5, 3.5}},
+                                         {Tool::Counter, {7.5, 4.5}, 3},
+                                         {Tool::Lamp, {1.5, 6.5}},
+                                         {Tool::Flowers, {.5, 7.5}},
+                                         {Tool::Tree, {7.5, 7.5}}});
+    for (const auto& item : fittings) {
+        const Cell at{corner.x + item.at.x, corner.z + item.at.z};
+        const Quote result = applyPlan(*this, {item.type, at, at, item.rotation}, next);
         if (!result.valid) return result;
         cost += result.cost;
-        preview.house = std::move(step);
     }
     if (funds < cost) return {false, cost, "Not enough household funds."};
-    next = std::move(preview.house);
-    next.metric = house.metric;
     return {true, cost, {}};
 }
 
@@ -883,9 +664,7 @@ bool Game::restore(std::deque<Edit>& from, std::deque<Edit>& to) {
         return false;
     }
     for (int i = 0; i < count(); ++i)
-        if (edit.previous.metric
-                ? !vacant(edit.previous, {member(i).x, member(i).z})
-                : (edit.previous.objectAt(member(i).cell()) || edit.previous.poolAt(member(i).cell()))) {
+        if (!vacant(edit.previous, {member(i).x, member(i).z})) {
             current().message = "Move your resident first.";
             return false;
         }
@@ -1054,7 +833,6 @@ void Resident::interrupt() {
 std::optional<Cell> Game::groundTarget(Cell point) const {
     if (!inside(point, size())) return std::nullopt;
     const Cell tile{std::floor(point.x), std::floor(point.z)};
-    if (!house.metric) return tile;
     // Keep a click on one side of a diagonal wall on that side. A partially
     // occupied tile may still have a usable quarter-tile walking cell.
     auto usable = [&](Cell p) { return vacant(house, p) && clearWalk(house, point, p); };
@@ -1084,10 +862,9 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
         if (!canServe(actor, *item, cmd.intent) || reserved(actor, item->id) ||
             !interaction(item->type, cmd.intent).minutes)
             return false;
-        cmd.at = house.metric ? centerOf(*item) : item->at;
+        cmd.at = centerOf(*item);
     }
     if (cmd.ground && house.objectAt(cmd.at)) return false;
-    Object companion{};
     if (cmd.partner) {
         if (cmd.partner == departing) return false;
         const auto& other = member(cmd.partner);
@@ -1095,14 +872,9 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
         for (int i = 0; i < count(); ++i)
             if (member(i).id != actor.id && member(i).partner == cmd.partner) return false;
         cmd.at = {other.x, other.z};
-        companion = {other.cell(), Tool::Count, 0};
     }
     ++stats.searches;
-    if (house.metric) {
-        if (!navigateMetric(actor, cmd.at, item, indexOf(cmd.partner))) return false;
-    } else if (!navigateGrid(actor, cmd.at, cmd.partner ? &companion : item)) {
-        return false;
-    }
+    if (!findRoute(actor, cmd.at, item, indexOf(cmd.partner))) return false;
     releasePartner(actor.id);
     actor.action = {nextAction++};
     actor.object = item ? item->id : ObjectId{};
@@ -1190,7 +962,7 @@ void Game::mapWalks() {
 }
 
 // A* to a destination or reachable interaction position.
-bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int partnerIndex) {
+bool Game::findRoute(Resident& actor, Cell goal, const Object* item, int partnerIndex) {
     // Four walking cells per tile along each axis. Keep the exact origin for
     // interrupted walks, and exact endpoints for queued orders in existing saves.
     const int width = size() * 4;
@@ -1310,50 +1082,6 @@ bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int pa
     return true;
 }
 
-bool Game::navigateGrid(Resident& actor, Cell goal, const Object* object) {
-    const int width = size();
-    std::optional<Cell> destination;
-    const Cell start{static_cast<int>(actor.x), static_cast<int>(actor.z)};
-    // Residents may pass through one another in a one-cell doorway, but cannot
-    // claim the same destination or reserve the same furniture simultaneously.
-    const auto available = [&](Cell here) {
-        for (int i = 0; i < count(); ++i)
-            if (member(i).id != actor.id) {
-                const auto& other = member(i);
-                if (other.cell() == here || (other.moving() && other.route.back() == here)) return false;
-            }
-        return true;
-    };
-    const auto index = [width](Cell p) { return p.z * width + p.x; };
-    std::vector<Cell> previous(width * width, Cell{-1, -1});
-    previous[index(start)] = start;
-    std::queue<Cell> open;
-    open.push(start);
-    while (!open.empty()) {
-        Cell here = open.front();
-        open.pop();
-        if ((object ? adjacentTo(house, here, *object) : here == goal) && available(here)) {
-            destination = here;
-            break;
-        }
-        for (int side = 0; side < 4; ++side) {
-            const Cell next = neighbor(here, side);
-            if (!inside(next, width) || previous[index(next)].x != -1 || blocked(house, here, side) ||
-                house.poolAt(next))
-                continue;
-            if (house.objectAt(next)) continue;
-            previous[index(next)] = here;
-            open.push(next);
-        }
-    }
-    if (!destination) return false;
-    actor.interrupt();
-    for (Cell step = *destination; step != start; step = previous[index(step)])
-        actor.route.push_front(step);
-    if (actor.x != start.x + 0.5 || actor.z != start.z + 0.5) actor.route.push_front(start);
-    return true;
-}
-
 bool Game::chooseActivity(Resident& actor) {
     actor.decision = "Idle";
     actor.alternative.clear();
@@ -1373,26 +1101,25 @@ bool Game::chooseActivity(Resident& actor) {
     std::vector<Choice> choices;
     const Cell here{actor.x, actor.z};
     for (const auto& item : house.objects) {
-        const float distance = separation(here, centerOf(item));
+        const Cell center = centerOf(item);
+        const float distance = separation(here, center);
         if (reserved(actor, item.id)) {
             actor.rejected = std::string(label(item.type)) + " in use";
             continue;
         }
         if (item.type == Tool::Chair && actor.hunger < 70 && canServe(actor, item, Offer::Dine))
             choices.push_back(
-                {{item.at, {}, false, Offer::Dine, item.id}, urgency(actor.hunger) * 160 / (1 + distance)});
+                {{center, {}, false, Offer::Dine, item.id}, urgency(actor.hunger) * 160 / (1 + distance)});
         if (item.type == Tool::Counter && actor.cookingGoal && actor.hunger >= 35 &&
             canServe(actor, item, Offer::Cook))
-            choices.push_back({{item.at, {}, false, actor.cookingXP ? Offer::Special : Offer::Cook, item.id},
+            choices.push_back({{center, {}, false, actor.cookingXP ? Offer::Special : Offer::Cook, item.id},
                                30 / (1 + distance)});
         const float gain = benefit(actor, item.type, play, company);
         if (gain <= 0 || reserved(actor, item.id)) continue;
-        const Cell center = centerOf(item);
-        const float score = gain / (1 + separation(here, center));
-        choices.push_back({{house.metric ? center : item.at, {}, false, Offer::Standard, item.id}, score});
+        const float score = gain / (1 + distance);
+        choices.push_back({{center, {}, false, Offer::Standard, item.id}, score});
         if (item.type == Tool::Bed && actor.energy > 45)
-            choices.push_back(
-                {{house.metric ? center : item.at, {}, false, Offer::Nap, item.id}, score * 1.2f});
+            choices.push_back({{center, {}, false, Offer::Nap, item.id}, score * 1.2f});
     }
     if (actor.mode == Autonomy::Intelligent && (company || play)) {
         for (int i = 0; i < count(); ++i) {
@@ -1465,8 +1192,7 @@ bool Game::wander(Resident& actor) {
         const Cell center{tile.x + .5f, tile.z + .5f};
         if (!inside(tile, size()) || separation({actor.x, actor.z}, center) < (attempt < 6 ? 1.75f : .5f))
             continue;
-        const Cell destination = house.metric ? center : tile;
-        if (!house.objectAt(destination) && navigate(actor, {destination}, true)) return true;
+        if (!house.objectAt(center) && navigate(actor, {center}, true)) return true;
     }
     return false;
 }
@@ -1616,9 +1342,7 @@ std::optional<Cell> Game::arrivalPoint() const {
     for (int z = size() - 1; z >= 0; --z)
         for (int x = 0; x < size(); ++x) {
             Cell tile{x, z}, point{x + .5, z + .5};
-            if (occupied(tile)) continue;
-            if (house.metric ? vacant(house, point) : !house.objectAt(tile) && !house.poolAt(tile))
-                return point;
+            if (!occupied(tile) && vacant(house, point)) return point;
         }
     return {};
 }
@@ -1636,7 +1360,7 @@ bool Game::valid() const {
     };
     if (house.regions.size() > 4096 || house.objects.size() > 4096 || house.walls.size() > 8192) return false;
     for (const auto& region : house.regions) {
-        if (!house.metric || !(region.width > 0 && region.depth > 0) || !boundary(region.at) ||
+        if (!(region.width > 0 && region.depth > 0) || !boundary(region.at) ||
             !boundary({region.at.x + region.width, region.at.z + region.depth}) ||
             (!surface(region.type) && region.type != Tool::Floor && region.type != Tool::Room) ||
             region.finish < 0 || region.finish > 3)
@@ -1658,50 +1382,13 @@ bool Game::valid() const {
         if (finishes[id] & bit) return false;
         finishes[id] |= bit;
     }
-    std::fill(tiles.begin(), tiles.end(), false);
-    for (const Object& obj : house.objects) {
-        if (!isFurniture(obj.type) || !validRotation(obj.rotation) || (!house.metric && obj.rotation > 3))
-            return false;
-        if (house.metric) {
-            const Cell center = centerOf(obj), dims = dimensions(obj.type, obj.rotation);
-            if (!boundary({center.x - dims.x * .5f, center.z - dims.z * .5f}) ||
-                !boundary({center.x + dims.x * .5f, center.z + dims.z * .5f}) || poolOverlap(house, obj))
-                return false;
-            for (const auto& prior : house.objects) {
-                if (&prior == &obj) break;
-                if (furnitureOverlap(prior, obj)) return false;
-            }
-            continue;
-        }
-        if (!inside(obj.at, n) || !integral(obj.at)) return false;
-        Cell span = footprint(obj.type, obj.rotation);
-        for (int dx = 0; dx < span.x; ++dx) {
-            for (int dz = 0; dz < span.z; ++dz) {
-                const Cell c{obj.at.x + dx, obj.at.z + dz};
-                if (!inside(c, n) || tiles[c.z * n + c.x] || house.poolAt(c)) return false;
-                tiles[c.z * n + c.x] = true;
-            }
-        }
-    }
-    std::vector<bool> occupiedEdges(2 * (n + 1) * (n + 1));
-    for (const Wall& w : house.walls) {
-        const int maxX = w.alongX ? n - 1 : n;
-        const int maxZ = w.alongX ? n : n - 1;
+    for (const Object& obj : house.objects)
+        if (!isFurniture(obj.type) || !validRotation(obj.rotation) || !fits(house, obj, n)) return false;
+    for (const Wall& w : house.walls)
         if ((!wallLine(w.type) && w.type != Tool::Door && w.type != Tool::Window) || w.finish < 0 ||
-            w.finish > 3)
+            w.finish > 3 || !boundary(w.at) || !std::isfinite(w.angle) || !(w.length > 0) ||
+            !boundary(wallEnd(w)))
             return false;
-        if (house.metric) {
-            if (!boundary(w.at) || !std::isfinite(w.angle) || !(w.length > 0) || !boundary(wallEnd(w)))
-                return false;
-            continue;
-        }
-        if (w.angle != 0 || w.length != 1 || !integral(w.at) || w.at.x < 0 || w.at.z < 0 || w.at.x > maxX ||
-            w.at.z > maxZ || splitsObject(house, w))
-            return false;
-        const int id = (w.at.z * (n + 1) + w.at.x) * 2 + w.alongX;
-        if (occupiedEdges[id]) return false;
-        occupiedEdges[id] = true;
-    }
     for (int i = 0; i < count(); ++i) {
         const auto& r = member(i);
         const auto need = [](float v) { return v >= 0 && v <= 100; };
@@ -1729,23 +1416,12 @@ bool Game::valid() const {
             if (cmd.partner.value < -1 || (cmd.partner && indexOf(cmd.partner) < 0) || cmd.partner == r.id ||
                 (!inside(cmd.at, n) && !house.objectAt(cmd.at)))
                 return false;
-        Cell previous = house.metric ? Cell{r.x, r.z} : r.cell();
-        if (house.metric ? !vacant(house, previous) : (house.objectAt(previous) || house.poolAt(previous)))
-            return false;
+        Cell previous{r.x, r.z};
+        if (!vacant(house, previous)) return false;
         for (const Cell& step : r.route) {
-            if (house.metric) {
-                const Cell point{step.x + .5f, step.z + .5f};
-                if (!inside(point, n) || !vacant(house, point) || !clearWalk(house, previous, point))
-                    return false;
-                previous = point;
-                continue;
-            }
-            if (!inside(step, n) || house.objectAt(step) || house.poolAt(step)) return false;
-            bool reachable = step == previous && &step == &r.route.front();
-            for (int side = 0; side < 4; ++side)
-                if (neighbor(previous, side) == step && !blocked(house, previous, side)) reachable = true;
-            if (!reachable) return false;
-            previous = step;
+            const Cell point{step.x + .5f, step.z + .5f};
+            if (!inside(point, n) || !vacant(house, point) || !clearWalk(house, previous, point)) return false;
+            previous = point;
         }
         if (bool(r.action.value) != (r.busy() || r.moving() || r.working()) || r.action.value >= nextAction)
             return false;
@@ -1769,7 +1445,7 @@ bool Game::valid() const {
             return false;
         const Object* item = house.atAnchor(r.target);
         if (!item || item->id != r.object || item->at != r.target || item->type != r.pending ||
-            !(house.metric ? inReach(house, previous, *item) : adjacentTo(house, previous, *item)))
+            !inReach(house, previous, *item))
             return false;
         for (int j = 0; j < i; ++j)
             if (r.target == member(j).target) return false;
