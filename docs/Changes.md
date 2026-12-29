@@ -101,3 +101,9 @@ This review organized the ten outstanding changes from VS Code setup through the
 ### 11:21 · Codex · Fullscreen launch · `0616e51`
 
 [Startup](../src/main.cpp) selects the primary monitor's current resolution, color depth and refresh rate. Smoke tests keep their hidden 1440 × 810 window. Check the normal launch separately on a display whose mode differs from the test window.
+
+### 11:24 · Codex · Clear lots and wall placement · `0616e51`
+
+Claude Code committed both startup and the wall changes together. [Haze](../shaders/post.frag) now depends on distance from the lot center as well as camera depth. At [maximum Build zoom](../large_assets/images/screenshots/build-zoomed-out.png), the lot stays clear and the distant landscape softens.
+
+The [wall check](../src/layout.cpp) tests the oriented furniture dimensions and only the new part of a shared run. Tree canopies may cross a wall if the trunk stays at least half a metre away. A blocked first click names the obstacle and leaves the next click free. Toolbar and keyboard undo and redo use the same path.
