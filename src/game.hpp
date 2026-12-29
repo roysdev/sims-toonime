@@ -192,8 +192,10 @@ struct Resident {
 
 // The selected resident lives in the base subobject. Indices are stable during play.
 // Use member(i) again after changing selection instead of retaining a reference.
+struct SimulationStats { unsigned long long searches = 0, candidates = 0, retries = 0; };
 class Game : public Resident {
   public:
+    SimulationStats stats;
     House house;
     int world = -1, lot = -1, funds = 20000;
     int day = 1, speed = 1;

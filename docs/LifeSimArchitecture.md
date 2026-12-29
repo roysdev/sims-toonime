@@ -1,5 +1,7 @@
 # Daybloom life simulation architecture
 
+For the ordered tasks, dependencies, save migrations and acceptance scenarios, see the [detailed implementation plan](LifeSimImplementation.md).
+
 **Proposal for the C++20 game.** Keep the existing headless `household` library and build specialized systems around a shared clock, persistent identities and interactions. Defer EnTT and a general-purpose ECS. The difficult rules here concern who can use an object, how people affect one another and what happens while a household is away. Give those rules explicit owners. The [game roadmap](Plan.md) and [visual roadmap](VisualOverhaul.md) can continue alongside this work.
 
 **First playable goal** — Two housemates get ready for work. Both want the same bathroom. One changes plans, the other finishes a shower, and a player can interrupt either resident. Repainting a wall leaves their plans intact. Saving and resuming at high speed produces the same outcome as uninterrupted play.

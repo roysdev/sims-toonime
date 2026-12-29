@@ -934,6 +934,7 @@ bool Game::navigate(Command cmd, bool fromAI) {
         cmd.at = {other.x, other.z};
         companion = {other.cell(), Tool::Count, 0};
     }
+    ++stats.searches;
     if (house.metric) {
         if (!navigateMetric(cmd.at, item, cmd.partner)) return false;
     } else if (!navigateGrid(cmd.at, cmd.partner >= 0 ? &companion : item)) {
@@ -1129,10 +1130,12 @@ bool Game::chooseActivity() {
     }
     // Try the strongest offers first. Bound path searches even on a lot full of
     // unreachable furniture and keep equal scores in placement/household order.
+    stats.candidates += choices.size();
     std::stable_sort(choices.begin(), choices.end(),
                      [](const auto& a, const auto& b) { return a.score > b.score; });
     for (size_t i = 0; i < choices.size() && i < 8; ++i)
         if (navigate(choices[i].command, true)) return true;
+        else ++stats.retries;
     return false;
 }
 

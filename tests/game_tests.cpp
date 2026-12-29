@@ -1065,8 +1065,10 @@ void curvedWalls() {
 
 } // namespace
 
-int main() {
+void simulationScenarios(bool benchmark);
+int main(int argc, char** argv) {
     try {
+        simulationScenarios(argc == 2 && std::string(argv[1]) == "--benchmark");
         lots();
         construction();
         historyAndMoney();

@@ -1,0 +1,149 @@
+#include "game.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+using namespace toon;
+namespace {
+#define REQUIRE(...)                                                                                           \
+    do {                                                                                                       \
+        if (!(__VA_ARGS__))                                                                                    \
+            throw std::runtime_error("scenario " + std::to_string(__LINE__) + ": " #__VA_ARGS__);              \
+    } while (false)
+struct TempSave {
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        ("daybloom-scenario-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         ".sav");
+    ~TempSave() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+};
+
+Game pairHome() {
+    Game g;
+    REQUIRE(g.addResident({"Mika"}) && g.buy(0, 0) && g.select(0));
+    for (int i = 0; i < 2; ++i) {
+        g.member(i).setAutonomy(Autonomy::Off);
+        g.member(i).social = 90;
+    }
+    return g;
+}
+
+void conversation() {
+    auto a = pairHome();
+    a.speed = 3;
+    REQUIRE(a.socialize(1));
+    auto b = a;
+    for (int i = 0; i < 2; ++i)
+        a.tick(.125);
+    for (int i = 0; i < 4; ++i)
+        b.tick(.0625);
+    REQUIRE(a.friendship(1) == 12 && b.friendship(1) == 12);
+    std::cout << "08:15 partner social: " << a.member(1).social << " / " << b.member(1).social << '\n';
+}
+
+enum class Order { Walk, Eat, Shift, Check };
+struct Step {
+    int minute, actor;
+    Order order;
+    Cell point{};
+};
+Game replay(Game g, int focus) {
+    const Step script[] = {{0, 0, Order::Walk, {5, 10}},
+                           {1, 1, Order::Shift},
+                           {3, 0, Order::Eat, {5, 9}},
+                           {30, 0, Order::Check},
+                           {250, 1, Order::Check}};
+    int last = 0;
+    for (auto s : script) {
+        REQUIRE(g.select(focus));
+        g.tick((s.minute - last) / 3.);
+        last = s.minute;
+        REQUIRE(g.select(s.actor));
+        if (s.order == Order::Shift)
+            REQUIRE(g.hire(0) && g.work());
+        else if (s.order == Order::Check) {
+            const auto& r = g.member(s.actor);
+            if (s.actor ? r.earned != 128 : r.hunger < 98)
+                throw std::runtime_error("minute " + std::to_string(last) + " actor " +
+                                         std::to_string(s.actor) + (s.actor ? " earnings" : " hunger"));
+        } else
+            REQUIRE(g.interact(s.point));
+    }
+    return g;
+}
+
+void fixtures() {
+    TempSave save;
+    for (int v = 1; v <= 8; ++v) {
+        Game g;
+        REQUIRE(g.load(std::filesystem::path(SAVE_FIXTURES) / ("v" + std::to_string(v) + ".sav")));
+        REQUIRE(g.member(0).moving() && g.save(save.path));
+        Game next;
+        REQUIRE(next.load(save.path));
+        next.tick(1);
+        REQUIRE(next.member(0).activity() == Tool::Fridge);
+        next.tick(7);
+        REQUIRE(next.member(0).hunger > 99);
+        std::ofstream(save.path) << "DAYBLOOM " << v << "\n";
+        REQUIRE(!next.load(save.path) && next.funds == 8000);
+    }
+    std::ofstream(save.path) << std::string(4194305, 'x');
+    auto current = pairHome();
+    REQUIRE(!current.load(save.path) && current.count() == 2);
+}
+
+void benchmark() {
+    for (int scene = 0; scene < 3; ++scene) {
+        Game base;
+        REQUIRE(base.addResident({"A"}) && base.addResident({"B"}) && base.addResident({"C"}));
+        REQUIRE(base.buy(0, 2));
+        if (scene == 1) {
+            REQUIRE(base.build({Tool::Room, {3, 3}, {6, 6}}));
+            REQUIRE(base.build({Tool::Fridge, {4, 4}}));
+        } else
+            REQUIRE(base.starter(true));
+        base.house.metric = true;
+        base.speed = 3;
+        for (int i = 0; i < 4; ++i) {
+            base.member(i).hunger = 5;
+            if (scene == 2) base.member(i).setAutonomy(Autonomy::Off);
+        }
+        std::vector<double> days, frames;
+        for (int run = 0; run < 6; ++run) {
+            auto g = base;
+            using Clock = std::chrono::steady_clock;
+            auto start = Clock::now();
+            for (int i = 0; i < 480; ++i) {
+                auto before = Clock::now();
+                g.tick(.05);
+                if (run)
+                    frames.push_back(std::chrono::duration<double, std::micro>(Clock::now() - before).count());
+            }
+            if (run) days.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+            if (run == 5) {
+                std::sort(days.begin(), days.end());
+                std::sort(frames.begin(), frames.end());
+                std::cout << "scene " << scene << " median ms/day " << days[2] << " p95 us "
+                          << frames[frames.size() * 95 / 100] << " searches " << g.stats.searches
+                          << " candidates " << g.stats.candidates << " retries " << g.stats.retries << '\n';
+            }
+        }
+    }
+}
+} // namespace
+
+void simulationScenarios(bool measure) {
+    fixtures();
+    conversation();
+    auto start = pairHome();
+    REQUIRE(start.build({Tool::Fridge, {5, 9}}));
+    auto a = replay(start, 0), b = replay(start, 1);
+    REQUIRE(a.funds == b.funds && a.member(0).hunger == b.member(0).hunger);
+    if (measure) benchmark();
+}
