@@ -151,13 +151,22 @@ struct ResidentId {
     explicit operator bool() const { return value >= 0; }
 };
 
+using SimTime = long long;
+enum class Outcome { Paid, Completed, Arrived, Friendship, Interrupted };
+struct Event {
+    SimTime at;
+    ResidentId actor;
+    Outcome kind;
+    std::string message;
+    bool automatic = false;
+};
 struct Resident {
     ResidentId id;
     Character person;
     double x = 0, z = 0;
-    float yaw = 0;                                          // Radians from +Z towards +X
-    float hunger = 85, energy = 90, hygiene = 90, fun = 80; // 100 is satisfied
-    float bladder = 85, social = 80;
+    float yaw = 0;                                           // Radians from +Z towards +X
+    double hunger = 85, energy = 90, hygiene = 90, fun = 80; // 100 is satisfied
+    double bladder = 85, social = 80;
     long long earned = 0;
     int career = -1, level = 0, shifts = 0; // Level 0..2, promotion every three shifts
     double workLeft = 0;                    // In-game minutes
@@ -186,6 +195,7 @@ struct Resident {
     };
     std::deque<Command> queue;
     std::deque<Cell> route;
+    SimTime segmentLeft = 0;
     Tool pending = Tool::Count;
     Cell target{-1, -1};
     double useLeft = 0, autonomyDelay = 0;
@@ -264,6 +274,9 @@ class Game {
     bool hire(int index) { return hire(focus, index); }
     bool work(ResidentId source);
     bool work() { return work(focus); }
+    SimTime now() const;
+    void advanceTo(SimTime time);
+    std::vector<Event> events;
     void tick(double seconds);
     bool save(const std::filesystem::path& path);
     bool load(const std::filesystem::path& path);
@@ -284,7 +297,10 @@ class Game {
     bool reserved(const Resident& actor, Cell c) const;
     void resetActions();
     bool schedule(Resident& actor, Command command);
-    void tickResident(Resident& actor, double elapsed);
+    SimTime backlog = 0;
+    double fraction = 0;
+    bool listening(const Resident&) const;
+    void dispatch();
     Quote evaluate(const Plan& plan, House& next) const;
     Quote place(Object item, House& next) const;
     Quote evaluateMove(Cell source, Cell destination, int rotation, House& next) const;

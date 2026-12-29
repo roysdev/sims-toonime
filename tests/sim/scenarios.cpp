@@ -49,6 +49,29 @@ void identity() {
     REQUIRE(g.save(save.path) && g.load(save.path));
     REQUIRE(g.member(kai).working() && g.member(kai).person.name == "Kai" && g.indexOf(removed) < 0);
 }
+void timeline() {
+    auto base = pairHome();
+    REQUIRE(base.socialize(1));
+    REQUIRE(base.hire(base.member(0).id, 2));
+    for (int speed = 1; speed <= 3; ++speed) {
+        auto g = base;
+        g.speed = speed;
+        const int rate = speed == 1 ? 3 : speed == 2 ? 12 : 60;
+        int events = 0;
+        for (int dt : {1, 7, 3, 4, 6, 33, 70, 150, 300, 500, 366}) {
+            g.tick(double(dt) / rate);
+            events += int(g.events.size());
+            if (g.minute == 495) REQUIRE(g.work(g.member(0).id));
+        }
+        REQUIRE(g.day == 2 && g.minute == 480 && events == 2 && g.current().earned == 360 &&
+                g.friendship(1) == 12);
+    }
+    auto cancel = base;
+    cancel.advanceTo(cancel.now() + 14999999);
+    REQUIRE(cancel.cancelCurrent() && cancel.friendship(1) == 0);
+    base.advanceTo(base.now() + 15000000);
+    REQUIRE(!base.cancelCurrent() && base.friendship(1) == 12);
+}
 void conversation() {
     auto a = pairHome();
     a.speed = 3;
@@ -59,6 +82,21 @@ void conversation() {
     for (int i = 0; i < 4; ++i)
         b.tick(.0625);
     REQUIRE(a.friendship(1) == 12 && b.friendship(1) == 12);
+    REQUIRE(a.member(1).social == 100 && b.member(1).social == 100);
+    REQUIRE(a.events.size() == 1 && a.events[0].kind == Outcome::Friendship);
+    auto r = pairHome();
+    REQUIRE(r.socialize(r.member(1).id, 0));
+    r.tick(2.5);
+    TempSave save;
+    REQUIRE(r.save(save.path) && r.load(save.path));
+    r.tick(2.5);
+    REQUIRE(r.member(0).social == 100 && r.member(1).social == 100);
+    auto worker = pairHome();
+    auto id = worker.member(1).id;
+    REQUIRE(worker.hire(id, 2) && worker.work(id));
+    worker.advanceTo(worker.now() + 3LL * 1440 * 1000000);
+    REQUIRE(worker.day == 4 && worker.events.size() == 1 && worker.events[0].actor == id &&
+            worker.member(id).earned == 360);
     std::cout << "08:15 partner social: " << a.member(1).social << " / " << b.member(1).social << '\n';
 }
 
@@ -156,6 +194,7 @@ void benchmark() {
 void simulationScenarios(bool measure) {
     fixtures();
     identity();
+    timeline();
     conversation();
     auto start = pairHome();
     REQUIRE(start.build({Tool::Fridge, {5, 9}}));

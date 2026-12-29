@@ -53,7 +53,7 @@ bool Game::save(const std::filesystem::path& path) {
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 9\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 10\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -97,6 +97,9 @@ bool Game::save(const std::filesystem::path& path) {
             out << affinity(r.id, member(j).id) << ' ';
         out << '\n';
     }
+    out << fraction << ' ' << backlog << '\n';
+    for (int i = 0; i < count(); ++i)
+        out << member(i).segmentLeft << '\n';
     out << "END\n";
     out.close();
     if (out) std::filesystem::rename(temporary, path, ec);
@@ -117,7 +120,7 @@ bool Game::load(const std::filesystem::path& path) {
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 9) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 10) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.current().person.name) >> g.current().person.female >>
               g.current().person.skin >> g.current().person.hair >> g.current().person.outfit))
@@ -246,6 +249,17 @@ bool Game::load(const std::filesystem::path& path) {
                 if (j < i && g.affinity(r.id, other) != value) return false;
                 if (value) g.friends[std::minmax(r.id, other)] = value;
             }
+        }
+    }
+    if (version >= 10) {
+        if (!(in >> g.fraction >> g.backlog) || !(g.fraction >= -.5 && g.fraction <= .5) || g.backlog < 0 ||
+            g.backlog > 14400000000000000LL)
+            return false;
+        for (int i = 0; i < g.count(); ++i) {
+            auto& r = g.member(i);
+            if (!(in >> r.segmentLeft) || r.segmentLeft < 0 || r.segmentLeft > 30000000 ||
+                (!r.moving() && r.segmentLeft))
+                return false;
         }
     }
     if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;

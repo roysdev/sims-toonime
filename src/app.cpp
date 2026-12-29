@@ -797,15 +797,16 @@ void App::inGame(const Input& in, float dt) {
     }
     ui.enabled = dialog == Dialog::None;
     if (screen == Screen::Live && ui.enabled && game.speed && dt > 0) {
-        bool working = game.current().working(), moving = game.current().moving(), busy = game.current().busy();
-        const bool automatic = game.current().automaticAction();
         game.tick(dt);
         dirty = true;
-        if (working && !game.current().working()) {
-            play("pay");
-            say(game.current().message);
-        } else if (!automatic && ((moving && !game.current().moving()) || (busy && !game.current().busy())))
-            say(game.current().message);
+        for (const auto& event : game.events) {
+            if (event.kind == Outcome::Paid) {
+                play("pay");
+                say(game.member(event.actor).person.name + "  " + event.message);
+            } else if (event.actor == game.selectedId() && !event.automatic) {
+                say(event.message);
+            }
+        }
     }
     if (screen == Screen::Build)
         buildBar(in);

@@ -882,6 +882,7 @@ void Resident::interrupt() {
     if (moving() || busy()) autonomyDelay = 15;
     automatic = false;
     route.clear();
+    segmentLeft = 0;
     pending = Tool::Count;
     target = {-1, -1};
     useLeft = 0;
@@ -1211,17 +1212,17 @@ void Game::finishUse(Resident& actor) {
         actor.message = "Fresh and clean.";
         break;
     case Tool::Sofa:
-        actor.energy = std::min(actor.energy + 25, 100.f);
-        actor.fun = std::min(actor.fun + 50, 100.f);
+        actor.energy = std::min(actor.energy + 25, 100.);
+        actor.fun = std::min(actor.fun + 50, 100.);
         actor.message = "Relaxed on the sofa.";
         break;
     case Tool::Desk:
         actor.fun = 100;
-        actor.social = std::min(100.f, actor.social + 35);
+        actor.social = std::min(100., actor.social + 35);
         actor.message = "Finished a sketch.";
         break;
     case Tool::Plant:
-        actor.fun = std::min(actor.fun + 15, 100.f);
+        actor.fun = std::min(actor.fun + 15, 100.);
         actor.message = "Watered the plant.";
         break;
     case Tool::Toilet:
@@ -1234,16 +1235,16 @@ void Game::finishUse(Resident& actor) {
         actor.message = "Enjoyed a fresh meal.";
         break;
     case Tool::Chair:
-        actor.energy = std::min(100.f, actor.energy + 20);
+        actor.energy = std::min(100., actor.energy + 20);
         actor.message = "Took a break.";
         break;
     case Tool::Sink:
-        actor.hygiene = std::min(100.f, actor.hygiene + 40);
+        actor.hygiene = std::min(100., actor.hygiene + 40);
         actor.message = "Washed hands.";
         break;
     case Tool::Lamp:
     case Tool::Bookcase:
-        actor.fun = std::min(100.f, actor.fun + (actor.person.trait == 0 ? 70 : 50));
+        actor.fun = std::min(100., actor.fun + (actor.person.trait == 0 ? 70 : 50));
         actor.message = "Enjoyed a story.";
         break;
     case Tool::Dresser:
@@ -1252,7 +1253,7 @@ void Game::finishUse(Resident& actor) {
         break;
     case Tool::Tree:
     case Tool::Flowers:
-        actor.fun = std::min(100.f, actor.fun + 25);
+        actor.fun = std::min(100., actor.fun + 25);
         actor.message = "Enjoyed the garden.";
         break;
     default:
@@ -1262,8 +1263,8 @@ void Game::finishUse(Resident& actor) {
             friends[std::minmax(actor.id, actor.partner)] =
                 std::min(100, affinity(actor.id, actor.partner) + gain);
             for (auto* r : {&actor, &other}) {
-                r->social = std::min(100.f, r->social + 45);
-                if (actor.joking) r->fun = std::min(100.f, r->fun + 30);
+                r->social = std::min(100., r->social + 45);
+                if (actor.joking) r->fun = std::min(100., r->fun + 30);
             }
             actor.message = "Friendship with " + other.person.name + " is now " +
                             std::to_string(affinity(actor.id, actor.partner)) + ".";
@@ -1332,108 +1333,6 @@ void Game::finishShift(Resident& actor) {
         actor.message += " Promoted to $" + std::to_string(actor.hourlyPay()) + "/hr.";
     }
     actor.autonomyDelay = 15;
-}
-
-void Game::tick(double seconds) {
-    if (!size() || speed < 1 || speed > 3 || !std::isfinite(seconds) || seconds <= 0) return;
-    constexpr double rates[] = {0, 3, 12, 60};
-    const double elapsed = std::min(seconds * rates[speed], 1440.0);
-    minute += elapsed;
-    if (minute >= 1440) {
-        ++day;
-        minute -= 1440;
-    }
-    for (int i = 0; i < count(); ++i)
-        tickResident(member(i), elapsed);
-}
-
-void Game::tickResident(Resident& actor, double elapsed) {
-    const auto decay = [&](float& need, double minutes, double hourly) {
-        need = static_cast<float>(std::max(0.0, need - minutes * hourly / 60));
-    };
-    const auto advance = [&](double minutes) {
-        decay(actor.hunger, minutes, 6);
-        decay(actor.energy, minutes, actor.person.trait == 2 ? 4 : 5);
-        decay(actor.hygiene, minutes, 4);
-        decay(actor.fun, minutes, 3);
-        decay(actor.bladder, minutes, 7);
-        decay(actor.social, minutes, 3);
-    };
-
-    // Account for each event boundary, even if a single fast-forward frame spans
-    // multiple steps, an action's completion and a subsequent autonomous choice.
-    double remaining = elapsed;
-    const auto consume = [&](double& timer) {
-        const double step = std::min(remaining, timer);
-        advance(step);
-        timer -= step;
-        remaining -= step;
-        return step;
-    };
-    while (remaining > 0) {
-        if (actor.working()) {
-            const double attended = consume(actor.workLeft);
-            decay(actor.energy, attended, 1.5);
-            decay(actor.fun, attended, 2);
-            if (!actor.working()) finishShift(actor);
-            continue;
-        }
-        if (actor.busy()) {
-            if (actor.partner &&
-                (member(actor.partner).working() || member(actor.partner).busy() ||
-                 member(actor.partner).moving() || !canTalk(house, actor, member(actor.partner)))) {
-                actor.interrupt();
-                actor.message = "Conversation interrupted.";
-                continue;
-            }
-            consume(actor.useLeft);
-            if (!actor.busy()) finishUse(actor);
-            continue;
-        }
-        if (!actor.moving()) {
-            if (!actor.queue.empty()) {
-                const auto cmd = actor.queue.front();
-                actor.queue.pop_front();
-                if (!navigate(actor, cmd)) actor.message = "Skipped an unavailable action.";
-                continue;
-            }
-            bool inConversation = false;
-            for (int i = 0; i < count(); ++i)
-                if (member(i).partner == actor.id) inConversation = true;
-            if (inConversation) {
-                advance(remaining);
-                return;
-            }
-            if (actor.mode == Autonomy::Off) {
-                actor.autonomyDelay = std::max(0.0, actor.autonomyDelay - remaining);
-                advance(remaining);
-                return;
-            }
-            if (actor.autonomyDelay > 0) {
-                consume(actor.autonomyDelay);
-                continue;
-            }
-            if (chooseActivity(actor) || (actor.mode == Autonomy::Intelligent && wander(actor))) continue;
-            actor.autonomyDelay = 20;
-            continue;
-        }
-        const double dx = actor.route.front().x + 0.5 - actor.x;
-        const double dz = actor.route.front().z + 0.5 - actor.z;
-        const double distance = std::hypot(dx, dz);
-        if (distance > 0) actor.yaw = static_cast<float>(std::atan2(dx, dz));
-        if (distance > remaining) {
-            actor.x += dx * remaining / distance;
-            actor.z += dz * remaining / distance;
-            advance(remaining);
-            return;
-        }
-        actor.x = actor.route.front().x + 0.5;
-        actor.z = actor.route.front().z + 0.5;
-        actor.route.pop_front();
-        advance(distance);
-        remaining -= distance;
-        if (!actor.moving()) arrive(actor);
-    }
 }
 
 bool Game::valid() const {
