@@ -2,10 +2,12 @@
 #include "layout.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <numeric>
 #include <locale>
 #include <queue>
 #include <utility>
@@ -481,7 +483,7 @@ bool Game::reserved(const Resident& actor, ObjectId id) const {
 // Revalidate only interactions whose target or remaining route no longer works.
 void Game::reconcile(const House& old) {
     ++revision;
-    links.clear();
+    walkMap = {};
     for (int i = 0; i < count(); ++i) {
         auto& r = member(i);
         std::erase_if(r.queue, [&](auto& cmd) {
@@ -1124,6 +1126,69 @@ bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
     return true;
 }
 
+static std::array<int, 8> walkSteps(int width) {
+    return {-width, 1, width, -1, -width - 1, -width + 1, width - 1, width + 1};
+}
+static Cell walkPoint(int index, int width) {
+    return {(index % width + .5f) * .25f, (index / width + .5f) * .25f};
+}
+
+void Game::mapWalks() {
+    const int width = size() * 4, cells = width * width;
+    const auto steps = walkSteps(width);
+    walkMap = {width, std::vector<unsigned char>(cells, 0xff), std::vector<int>(cells)};
+    auto neighbor = [&](int from, int direction) {
+        const int to = from + steps[direction];
+        return to >= 0 && to < cells && std::abs(to % width - from % width) <= 1 ? to : -1;
+    };
+    for (int i = 0; i < cells; ++i)
+        for (int k = 0; k < 8; ++k)
+            if (neighbor(i, k) < 0) walkMap.links[i] &= ~(1 << k);
+    // An obstacle can only cut links within one cell of its bounds.
+    auto block = [&](Cell low, Cell high, const auto& obstacle) {
+        const auto first = [&](float v) { return std::clamp(int(std::floor(v * 4)) - 1, 0, width - 1); };
+        const auto last = [&](float v) { return std::clamp(int(std::floor(v * 4)) + 1, 0, width - 1); };
+        for (int z = first(low.z); z <= last(high.z); ++z)
+            for (int x = first(low.x); x <= last(high.x); ++x) {
+                const int i = z * width + x;
+                for (int k = 0; k < 8; ++k)
+                    if (walkMap.links[i] & (1 << k) &&
+                        obstructs(obstacle, walkPoint(i, width), walkPoint(neighbor(i, k), width)))
+                        walkMap.links[i] &= ~(1 << k);
+            }
+    };
+    for (const auto& w : house.walls) {
+        const Cell a = w.at, b = wallEnd(w);
+        constexpr float margin = .05f; // A link running along a wall is blocked just beside it.
+        block({std::min(a.x, b.x) - margin, std::min(a.z, b.z) - margin},
+              {std::max(a.x, b.x) + margin, std::max(a.z, b.z) + margin}, w);
+    }
+    for (const auto& item : house.objects) {
+        const auto c = centerOf(item);
+        const auto dim = objectSize(item.type);
+        const float radius = std::hypot(dim.x, dim.z) * .5f;
+        block({c.x - radius, c.z - radius}, {c.x + radius, c.z + radius}, item);
+    }
+    auto pool = [&](const Region& r) { block(r.at, {r.at.x + r.width, r.at.z + r.depth}, r); };
+    for (const auto& r : house.regions)
+        if (r.type == Tool::Pool) pool(r);
+    for (const auto& s : house.surfaces)
+        if (s.type == Tool::Pool) pool({s.at, 1, 1, s.type, s.finish});
+
+    auto& area = walkMap.area;
+    std::iota(area.begin(), area.end(), 0);
+    auto root = [&](int i) {
+        while (area[i] != i)
+            i = area[i] = area[area[i]];
+        return i;
+    };
+    for (int i = 0; i < cells; ++i)
+        for (int k = 0; k < 8; ++k)
+            if (walkMap.links[i] & (1 << k)) area[root(i)] = root(neighbor(i, k));
+    for (int i = 0; i < cells; ++i)
+        area[i] = root(i);
+}
+
 // A* to a destination or reachable interaction position.
 bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int partnerIndex) {
     // Four walking cells per tile along each axis. Keep the exact origin for
@@ -1132,8 +1197,7 @@ bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int pa
     const Cell origin{actor.x, actor.z};
     const int first = int(actor.z * 4) * width + int(actor.x * 4);
     auto point = [&](int index) -> Cell {
-        if (index == first) return origin;
-        return {(index % width + .5f) * .25f, (index / width + .5f) * .25f};
+        return index == first ? origin : walkPoint(index, width);
     };
     const auto available = [&](Cell p) {
         for (int i = 0; i < count(); ++i)
@@ -1154,13 +1218,45 @@ bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int pa
         if (separation(origin, goal) > .00001f) actor.route.push_back({goal.x - .5f, goal.z - .5f});
         return true;
     }
+    const float reach = walk ? .38f : 1.45f;
     const auto heuristic = [&](Cell p) {
         if (item) return approachDistance(p, *item);
-        return std::max(0.f, separation(p, goal) - (walk ? .38f : 1.45f));
+        return std::max(0.f, separation(p, goal) - reach);
     };
-    // Cache static lattice edges. The first point is the exact actor position,
-    // so its edges are unique to this search.
-    if (links.size() != width * width) links.assign(width * width, {});
+    const auto arrived = [&](Cell here) {
+        if (walk) return separation(here, goal) < reach && clearWalk(house, here, goal);
+        return available(here) && (item ? inReach(house, here, *item)
+                                        : separation(here, goal) <= reach && clearLine(house, here, goal));
+    };
+    if (walkMap.width != width) mapWalks();
+    const auto steps = walkSteps(width);
+    // The first point is the exact actor position, so its links are unique to this search.
+    unsigned exits = 0;
+    for (int k = 0; k < 8; ++k) {
+        const int next = first + steps[k];
+        if (next >= 0 && next < width * width && std::abs(next % width - first % width) <= 1 &&
+            clearWalk(house, origin, point(next)))
+            exits |= 1 << k;
+    }
+    // Reject a target that is walled off or crowded out before searching the whole lot for it.
+    if (!arrived(origin)) {
+        const auto connected = [&](int index) {
+            for (int k = 0; k < 8; ++k)
+                if (exits & (1 << k) && walkMap.area[first + steps[k]] == walkMap.area[index]) return true;
+            return false;
+        };
+        const auto middle = item ? centerOf(*item) : goal;
+        const auto dim = item ? objectSize(item->type) : Dimensions{};
+        const float radius = item ? std::hypot(dim.x, dim.z) * .5f + .62f : reach;
+        const auto clampCell = [&](float v) { return std::clamp(int(std::floor(v * 4)), 0, width - 1); };
+        bool possible = false;
+        for (int z = clampCell(middle.z - radius); z <= clampCell(middle.z + radius) && !possible; ++z)
+            for (int x = clampCell(middle.x - radius); x <= clampCell(middle.x + radius) && !possible; ++x) {
+                const int i = z * width + x;
+                possible = i != first && connected(i) && arrived(point(i));
+            }
+        if (!possible) return false;
+    }
     std::vector<int> previous(width * width, -1);
     std::vector<float> cost(width * width, std::numeric_limits<float>::infinity());
     std::vector<bool> closed(width * width);
@@ -1176,37 +1272,18 @@ bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int pa
         if (closed[current]) continue;
         closed[current] = true;
         const Cell here = point(current);
-        if (walk) {
-            if (separation(here, goal) < .38f && clearWalk(house, here, goal)) {
-                destination = current;
-                break;
-            }
-        } else if (available(here) &&
-                   (item ? inReach(house, here, *item)
-                         : separation(here, goal) <= 1.45f && clearLine(house, here, goal))) {
+        if (arrived(here)) {
             destination = current;
             break;
         }
-        unsigned bit = 1;
-        for (int step : {-width, 1, width, -1, -width - 1, -width + 1, width - 1, width + 1}) {
-            bit <<= 1;
-            const int next = current + step;
-            if (next < 0 || next >= width * width || closed[next] ||
-                std::abs(next % width - current % width) > 1)
-                continue;
+        const unsigned links = current == first ? exits : walkMap.links[current];
+        for (int k = 0; k < 8; ++k) {
+            if (!(links & (1 << k))) continue;
+            const int next = current + steps[k];
+            if (closed[next]) continue;
             const Cell there = point(next);
             const float distance = cost[current] + separation(here, there);
             if (distance >= cost[next]) continue;
-            if (current == first || next == first) {
-                if (!clearWalk(house, here, there)) continue;
-            } else {
-                auto& edge = links[current];
-                if (!(edge.tested & bit)) {
-                    edge.tested |= bit;
-                    if (clearWalk(house, here, there)) edge.clear |= bit;
-                }
-                if (!(edge.clear & bit)) continue;
-            }
             cost[next] = distance;
             previous[next] = current;
             open.emplace(distance + heuristic(there), next);

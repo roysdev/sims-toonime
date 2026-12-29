@@ -385,10 +385,13 @@ class Game {
     bool occupied(Cell c) const;
     bool reserved(const Resident& actor, ObjectId id) const;
     unsigned long long revision = 0;
-    struct Connections {
-        unsigned tested = 0, clear = 0;
-    };
-    std::vector<Connections> links;
+    // Quarter-metre walking cells for the current layout. Edits clear it.
+    struct WalkMap {
+        int width = 0;
+        std::vector<unsigned char> links; // One bit per direction, in walkSteps order
+        std::vector<int> area;            // Cells share a value when a walk can join them
+    } walkMap;
+    void mapWalks();
     void reconcile(const House& previous);
     bool schedule(Resident& actor, Command command);
     SimTime backlog = 0;
