@@ -90,10 +90,27 @@ struct Wall {
     int finish = 0;
     float length = 1, angle = 0;
 }; // Positive direction from grid corner
+struct ObjectId {
+    unsigned value = 0;
+    bool operator==(const ObjectId&) const = default;
+    explicit operator bool() const { return value != 0; }
+};
+struct ActionId {
+    unsigned long long value = 0;
+    bool operator==(const ActionId&) const = default;
+};
+enum class Offer { Standard, Nap };
+struct Interaction {
+    const char* title;
+    const char* activity;
+    int minutes;
+};
+Interaction interaction(Tool type, Offer offer = Offer::Standard);
 struct Object {
     Cell at;
     Tool type;
     int rotation;
+    ObjectId id;
 }; // Nominal footprint anchor. Use rotateBy for metric angles.
 struct Region {
     Cell at;
@@ -116,6 +133,7 @@ struct House {
     std::vector<Cell> floors;
     std::vector<Wall> walls;
     std::vector<Object> objects;
+    const Object* find(ObjectId id) const;
     const Object* objectAt(Cell c) const;
     const Object* atAnchor(Cell anchor) const;
     const Wall* wallAt(Cell c, int side) const;
@@ -159,9 +177,13 @@ struct Event {
     Outcome kind;
     std::string message;
     bool automatic = false;
+    ActionId action;
 };
 struct Resident {
     ResidentId id;
+    ObjectId objectId() const { return object; }
+    ActionId actionId() const { return action; }
+    Offer offer() const { return intent; }
     Character person;
     double x = 0, z = 0;
     float yaw = 0;                                           // Radians from +Z towards +X
@@ -192,10 +214,16 @@ struct Resident {
         Cell at;
         ResidentId partner;
         bool joke = false;
+        Offer intent = Offer::Standard;
+        ObjectId object;
+        bool ground = false;
     };
     std::deque<Command> queue;
     std::deque<Cell> route;
     SimTime segmentLeft = 0;
+    ObjectId object;
+    ActionId action;
+    Offer intent = Offer::Standard;
     Tool pending = Tool::Count;
     Cell target{-1, -1};
     double useLeft = 0, autonomyDelay = 0;
@@ -242,7 +270,7 @@ class Game {
     // Player orders replace autonomous actions and queue behind other player orders.
     bool enqueueSocial(ResidentId source, int i, bool joke = false);
     bool enqueueSocial(int i, bool joke = false) { return enqueueSocial(focus, i, joke); }
-    bool enqueue(ResidentId source, Cell c);
+    bool enqueue(ResidentId source, Cell c, Offer intent = Offer::Standard);
     bool enqueue(Cell c) { return enqueue(focus, c); }
     bool cancelCurrent(ResidentId source);
     bool cancelCurrent() { return cancelCurrent(focus); }
@@ -289,12 +317,15 @@ class Game {
     std::deque<Edit> past, future;
     int residents = 1;
     ResidentId focus{0};
+    unsigned nextObject = 1;
+    unsigned long long nextAction = 1;
+    void releasePartner(ResidentId id);
     int nextResident = 1;
     std::array<Resident, 4> roster;
     std::map<std::pair<ResidentId, ResidentId>, int> friends;
     int affinity(ResidentId first, ResidentId second) const;
     bool occupied(Cell c) const;
-    bool reserved(const Resident& actor, Cell c) const;
+    bool reserved(const Resident& actor, ObjectId id) const;
     void resetActions();
     bool schedule(Resident& actor, Command command);
     SimTime backlog = 0;

@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iomanip>
 #include <string_view>
+#include <set>
 namespace toon {
 namespace detail {
 bool inside(Cell p, int size);
@@ -53,7 +54,7 @@ bool Game::save(const std::filesystem::path& path) {
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 10\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 11\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -100,6 +101,15 @@ bool Game::save(const std::filesystem::path& path) {
     out << fraction << ' ' << backlog << '\n';
     for (int i = 0; i < count(); ++i)
         out << member(i).segmentLeft << '\n';
+    out << nextObject << ' ' << nextAction << '\n';
+    for (auto& item : house.objects)
+        out << item.id.value << '\n';
+    for (int i = 0; i < count(); ++i) {
+        auto& r = member(i);
+        out << r.action.value << ' ' << r.object.value << ' ' << int(r.intent) << '\n';
+        for (auto& cmd : r.queue)
+            out << cmd.object.value << ' ' << int(cmd.intent) << ' ' << cmd.ground << '\n';
+    }
     out << "END\n";
     out.close();
     if (out) std::filesystem::rename(temporary, path, ec);
@@ -120,7 +130,7 @@ bool Game::load(const std::filesystem::path& path) {
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 10) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 11) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.current().person.name) >> g.current().person.female >>
               g.current().person.skin >> g.current().person.hair >> g.current().person.outfit))
@@ -260,6 +270,50 @@ bool Game::load(const std::filesystem::path& path) {
             if (!(in >> r.segmentLeft) || r.segmentLeft < 0 || r.segmentLeft > 30000000 ||
                 (!r.moving() && r.segmentLeft))
                 return false;
+        }
+    }
+    if (version >= 11 && (!(in >> g.nextObject >> g.nextAction) || !g.nextObject || !g.nextAction ||
+                          g.nextObject > 2000000000u || g.nextAction > 9000000000000000000ULL))
+        return false;
+    std::set<unsigned> seen;
+    for (auto& item : g.house.objects) {
+        if (version < 11)
+            item.id = {g.nextObject++};
+        else if (!(in >> item.id.value) || !item.id || item.id.value >= g.nextObject ||
+                 !seen.insert(item.id.value).second)
+            return false;
+    }
+    for (int i = 0; i < g.count(); ++i) {
+        auto& r = g.member(i);
+        if (version >= 11) {
+            int offer;
+            if (!(in >> r.action.value >> r.object.value >> offer) || offer < 0 || offer > int(Offer::Nap))
+                return false;
+            r.intent = Offer(offer);
+            if (r.intent != Offer::Standard && !interaction(r.pending, r.intent).minutes) return false;
+        } else {
+            if (r.working() || r.busy() || r.moving()) r.action = {g.nextAction++};
+            if (auto* item = g.house.atAnchor(r.target); item && isFurniture(r.pending)) r.object = item->id;
+        }
+        for (auto& cmd : r.queue) {
+            if (version < 11) {
+                if (!cmd.partner) {
+                    if (auto* item = g.house.objectAt(cmd.at))
+                        cmd.object = item->id;
+                    else
+                        cmd.ground = true;
+                }
+            } else {
+                int offer;
+                if (!(in >> cmd.object.value >> offer >> cmd.ground) || offer < 0 || offer > int(Offer::Nap))
+                    return false;
+                cmd.intent = Offer(offer);
+                const auto* item = g.house.find(cmd.object);
+                if (int(bool(cmd.partner)) + int(bool(cmd.object)) + int(cmd.ground) != 1 ||
+                    (cmd.object && !item) ||
+                    (cmd.intent != Offer::Standard && (!item || !interaction(item->type, cmd.intent).minutes)))
+                    return false;
+            }
         }
     }
     if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;

@@ -49,6 +49,29 @@ void identity() {
     REQUIRE(g.save(save.path) && g.load(save.path));
     REQUIRE(g.member(kai).working() && g.member(kai).person.name == "Kai" && g.indexOf(removed) < 0);
 }
+void reservations() {
+    auto g = pairHome();
+    auto first = g.member(0).id, second = g.member(1).id;
+    REQUIRE(g.build({Tool::Shower, {3, 10}}));
+    REQUIRE(g.interact(first, {3, 10}) && g.member(0).moving());
+    REQUIRE(!g.interact(second, {3, 10}) && g.cancelCurrent(first));
+    REQUIRE(g.interact(second, {3, 10}));
+    auto id = g.member(1).actionId();
+    g.tick(3);
+    REQUIRE(g.member(1).busy());
+    TempSave temp;
+    REQUIRE(g.save(temp.path) && g.load(temp.path) && g.member(1).actionId() == id);
+    g.tick(g.member(1).actionLeft() / 3);
+    REQUIRE(g.member(1).hygiene == 100 && g.member(0).hygiene < 90);
+    REQUIRE(g.events.size() == 1 && g.events.front().action == id && !g.member(1).objectId());
+    Game nap;
+    REQUIRE(nap.buy(0, 0) && nap.build({Tool::Bed, {4, 10}}));
+    nap.current().energy = 50;
+    REQUIRE(nap.enqueue(nap.selectedId(), {5, 10}, Offer::Nap));
+    REQUIRE(nap.current().busy() && nap.current().actionLeft() == 30);
+    nap.tick(10);
+    REQUIRE(nap.current().energy > 80 && nap.current().energy < 86);
+}
 void timeline() {
     auto base = pairHome();
     REQUIRE(base.socialize(1));
@@ -194,6 +217,7 @@ void benchmark() {
 void simulationScenarios(bool measure) {
     fixtures();
     identity();
+    reservations();
     timeline();
     conversation();
     auto start = pairHome();

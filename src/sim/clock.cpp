@@ -132,21 +132,23 @@ void Game::advanceTo(SimTime target) {
             auto& r = member(i);
             const bool automatic = r.automatic;
             const bool shared = bool(r.partner);
+            const auto action = r.action;
             if (due[i] == Pay) {
                 finishShift(r);
-                events.push_back({time, r.id, Outcome::Paid, r.message});
+                events.push_back({time, r.id, Outcome::Paid, r.message, false, action});
             } else if (due[i] == Use) {
                 finishUse(r);
-                events.push_back(
-                    {time, r.id, shared ? Outcome::Friendship : Outcome::Completed, r.message, automatic});
+                events.push_back({time, r.id, shared ? Outcome::Friendship : Outcome::Completed, r.message,
+                                  automatic, action});
             }
         }
         for (int i = 0; i < count(); ++i)
             if (due[i] == Arrival) {
                 auto& r = member(i);
                 const bool automatic = r.automatic;
+                auto action = r.action;
                 arrive(r);
-                if (!r.busy()) events.push_back({time, r.id, Outcome::Arrived, r.message, automatic});
+                if (!r.busy()) events.push_back({time, r.id, Outcome::Arrived, r.message, automatic, action});
             }
     }
 }
