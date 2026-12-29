@@ -9,7 +9,7 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 1. Open **Daybloom.exe**. Keep the `large_assets` and `shaders` folders beside it. The game needs a Vulkan-capable graphics driver.
 2. Select **New household**. Name and style one to four adults. Create opens in the UE5 A-pose. Turn left twice for the side view. Try **Face** for a close-up, **Wardrobe** for clothing and **Personality** for a trait. Every household starts with **$20,000**.
 3. Choose Clover Bay, Maple Heights or Peachbank. Click one of three lots on the map. Each town has 12 m, 16 m and 20 m square lots. **Move in furnished** includes a home with 17 objects. **Buy empty lot & build** opens the builder. On bare land you can also buy a starter cottage for $5,160 or a furnished cottage for $7,220.
-4. In Live mode, click the fridge and choose **Have a meal**. Click the ground to walk, a housemate to chat, or a portrait to change residents. Click the large active portrait to center the camera on that resident, or right-click any portrait to follow them. **Auto care** lets a resident look for furniture when a need gets low.
+4. In Live mode, residents start exploring on their own. Click the fridge and choose **Have a meal**, the ground to walk, a housemate to chat or a portrait to change residents. Click the large active portrait to center the camera on that resident, or right-click any portrait to follow them.
 5. Choose **Find a job**, join a career, then **Start shift**. Press **3** to fast-forward. The resident returns with pay when the shift finishes. You can start one shift per resident per game day. Promotions follow three and six completed shifts. Switching careers resets progress.
 6. Press **Ctrl+S** to save. Use **Continue** from the title screen to load. There is one manual save at `%LOCALAPPDATA%\Daybloom\home.daybloom`. Saving a new household over an existing one asks for confirmation. Undo history, camera settings and favorites last for the current session.
 
@@ -18,6 +18,20 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 | Barista | 4 h | $128 | $32 / $48 / $70 |
 | Florist | 6 h | $228 | $38 / $55 / $85 |
 | Illustrator | 8 h | $360 | $45 / $72 / $110 |
+
+## Resident AI
+
+Select a resident and click the **AI** button under **Controls** to cycle through three modes.
+
+| Mode | What the resident does |
+| --- | --- |
+| Intelligent | New residents start here. They explore the home and yard, pause between walks, choose activities, chat and tell jokes. |
+| Basic | They use nearby furniture to meet needs and stay put between activities. |
+| Off | They wait for your orders. |
+
+Your first order replaces an AI action. Further orders queue behind yours. The **×** on an AI action stops it and gives you time to give an order. Starting a paid shift is always your choice.
+
+If you load an older household, Auto care on becomes Basic and Auto care off stays Off. Cycle the AI button to **Intelligent** for each resident you want to explore and socialize.
 
 ## Controls
 
@@ -81,4 +95,4 @@ For gameplay-only tests configure with `-DDAYBLOOM_GAME=OFF`. This path needs on
 
 The [phase plan](docs/Plan.md) lists shipped work and remaining scope. See the [character guide](docs/Characters.md) for the Meshy models, UE5 A-pose references and walk import process. The [materials guide](docs/Materials.md) explains the PBR textures and how to replace them. The [art prompts](docs/ArtPrompts.md) include the original concept gallery.
 
-Version 7 saves use stable resident and furniture identifiers. Versions 1 through 6 load in this build. Keep a copy before saving if you plan to open the home in an older build.
+Version 8 saves remember each resident's AI mode, current action and future random choices. Versions 1 through 7 load in this build. Keep a copy before saving if you plan to open the home in an older build.

@@ -56,7 +56,7 @@ void App::actionMenu(const Input& in) {
     const auto* item = game.house.objectAt(target);
     scene.hover = target;
     const float x = actionCenter.x, y = actionCenter.y;
-    const bool busy = game.moving() || game.working() || game.busy() || game.queued() > 0;
+    const bool busy = game.willQueue();
     auto option = [&](float dx, float dy, float width, const std::string& title, Style style = Style::Plain,
                       bool active = true) {
         Rect button{x + dx - width * .5f, y + dy - 21, width, 42};
@@ -164,12 +164,20 @@ void App::liveBar(const Input& in) {
                       game.speed == i ? Style::Filled : Style::Plain, true, 19))
             game.speed = i;
     }
-    if (ui.button({20, 143, 145, 39}, game.autonomy ? "Auto care on" : "Auto care off",
-                  game.autonomy ? Style::Filled : Style::Glass, true, 17)) {
-        game.autonomy = !game.autonomy;
+    constexpr const char* modes[] = {"AI   /   Off", "AI   /   Basic", "AI   /   Intelligent"};
+    if (ui.button({20, 143, 188, 39}, modes[int(game.autonomy())],
+                  game.autonomy() == Autonomy::Off ? Style::Glass : Style::Filled, true, 17)) {
+        if (game.autonomy() == Autonomy::Intelligent) {
+            game.setAutonomy(Autonomy::Basic);
+            say(game.person.name + " will use furniture to take care of needs.");
+        } else if (game.autonomy() == Autonomy::Basic) {
+            game.setAutonomy(Autonomy::Off);
+            say("You control all of " + game.person.name + "'s activities.");
+        } else {
+            game.setAutonomy(Autonomy::Intelligent);
+            say(game.person.name + " will explore, socialize and take care of needs.");
+        }
         dirty = true;
-        say(game.autonomy ? "Your resident will use furniture when needs are low."
-                          : "You control all activities.");
     }
     if (game.count() > 1) {
         ui.panel({x, y - 81, game.count() * 87.f + 12, 71}, 19);
@@ -214,7 +222,7 @@ void App::liveBar(const Input& in) {
     if (game.busy() || game.working() || game.moving() || game.queued()) {
         float top = 194;
         ui.panel({20, top, 188, 84 + game.queued() * 33.f}, 17);
-        ui.text("ACTIONS", 35, top + 20, 15, muted, Font::Bold);
+        ui.text(game.automaticAction() ? "AI ACTION" : "ACTIONS", 35, top + 20, 15, muted, Font::Bold);
         ui.text(game.actionName(), 35, top + 53, 17, jade, Font::Bold, 0, 120);
         if (!game.working() && ui.button({165, top + 38, 30, 30}, "x", Style::Plain, true, 16)) {
             dirty |= game.cancelCurrent();

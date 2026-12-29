@@ -442,8 +442,9 @@ void App::smoke(const fs::path& directory) {
     capture("meal");
     frame(w, h, {}, 7.1);
     require(game.hunger > 98);
+    require(game.autonomy() == Autonomy::Intelligent);
     click(98, 160);
-    require(game.autonomy);
+    require(game.autonomy() == Autonomy::Basic);
     key(GLFW_KEY_ESCAPE);
     require(dialog == Dialog::Pause);
     capture("pause");
@@ -453,7 +454,7 @@ void App::smoke(const fs::path& directory) {
     game = Game{};
     go(Screen::Home);
     click(ui.w * .072f + 175, cy + 22);
-    require(screen == Screen::Live && game.funds == 13400 && game.autonomy);
+    require(screen == Screen::Live && game.funds == 13400 && game.autonomy() == Autonomy::Basic);
     const auto started = glfwGetTime();
     for (int i = 0; i < 60; ++i) {
         glfwPollEvents();
@@ -462,7 +463,8 @@ void App::smoke(const fs::path& directory) {
     std::ofstream(directory / "performance.txt")
         << "60 Live frames took " << glfwGetTime() - started << " seconds\n";
     game.minute = 21 * 60;
-    game.autonomy = false;
+    click(98, 160);
+    require(game.autonomy() == Autonomy::Off);
     worldClick({3.25f, .42f, 3.5f});
     require(contextTarget.has_value());
     click(actionCenter.x, actionCenter.y - 74);
@@ -485,6 +487,26 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Live && game.count() == 2);
     until = 0;
     capture("family");
+    // No orders after move-in. Both residents should leave their spawn positions.
+    {
+        const Game movedIn = game;
+        frame(w, h, {}, .25);
+        for (int i = 0; i < game.count(); ++i) {
+            const auto& r = game.member(i);
+            require(r.automaticAction() && r.moving());
+            require(std::hypot(r.x - movedIn.member(i).x, r.z - movedIn.member(i).z) > .5);
+        }
+        capture("exploring");
+        click(98, 160);
+        require(game.autonomy() == Autonomy::Basic && !game.moving());
+        click(98, 160);
+        require(game.autonomy() == Autonomy::Off);
+        click(98, 160);
+        require(game.autonomy() == Autonomy::Intelligent);
+        game = movedIn;
+        until = 0;
+        frame(w, h, {}, 0);
+    }
     // Reuse the live scene for a close-up without the HUD covering either head.
     {
         auto view = scene;

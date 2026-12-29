@@ -12,7 +12,7 @@ The first release targets a complete first day. A player can create a household,
 | 2. Residents | One to four adults, two base models, frame, face, hairstyle, wardrobe, colors, traits, portrait thumbnails and zoom | Change a look, add an adult, switch between residents and inspect the live models |
 | 3. Land | Three original worlds and nine selectable lots. Land and optional furnishings debit one shared $20,000 balance | Buy empty Shell Lane for $1,800 and verify $18,200 remains |
 | 4. Construction | Grid rooms, straight, diagonal and curved walls, half walls, openings, floors, finishes, pools, fences, furniture, catalog and edit history | Draw a 4 × 4 room for $960, add a door and rotate a bed. Undo the whole sequence and check the balance |
-| 5. Live mode | Select residents, walk through openings, use objects, queue and cancel tasks, manage six needs, enable automatic care, chat and tell jokes | Eat a meal, sleep, have a conversation and verify that friendship increases |
+| 5. Live mode | Select residents, walk through openings, use objects, queue and cancel tasks, manage six needs, choose an AI mode, chat and tell jokes | Let a household explore on its own, direct a resident to eat, and verify that a conversation increases friendship |
 | 6. Economy and return | Three careers, individual shifts, two promotions, shared spending, manual save and Continue | Complete an Illustrator shift for $360. Save and load. Verify the balance, layout and household |
 
 The simulation tests are in `tests/game_tests.cpp`. The in-engine playthrough is in `tests/playthrough.cpp`. Screenshots from that test come from the swapchain. The [art guide](ArtPrompts.md) distinguishes concept illustrations from the interactive cottage selector.
@@ -28,8 +28,12 @@ The local Stories Engine checkout and its AniHito project supplied interaction a
 | `LotBuildHost.ls`, `LotBuildUI.ls`, `LotBuildCatalog.ls` in the same UI script directory | Toolbar, catalog navigation, search and room browsing |
 | `Runtime/src/RuntimeApp.cpp` and `Engine/buildtools/src/BuildModeController*.cpp` | Mouse gestures, camera, keyboard tools, geometry edits and history |
 | `Docs/BuildModeStructuralEconomy.md` | Length pricing, shared walls, automatic room floors |
+| `Engine/lifesim_gameplay/src/AniBehavior.cpp` and `Engine/lifesim/include/engine/lifesim/AutonomyMode.hpp` | Home range, variable pauses between walks and the three autonomy modes |
+| `Engine/scene/src/system/character/LifeSimSystem.cpp` and `BehaviorSystem.cpp` | Need urgency, interaction scoring, reservations and player priority |
 
-The [Build mode concept](BuildModeConcept.png) guides the icon toolbar, cottage filters and catalog. Grid input uses one-metre tiles, half- or quarter-tile object positions and 45° turns. Existing world-space saves keep their original geometry. Room costs include the enclosed floor. Arc previews use true arc length for pricing and short segments for rendering and collision. In Live mode a click targets a tile, right-click acts immediately and Shift queues. A* searches eight neighbors on a quarter-metre grid and clear walking segments allow smooth motion. Automatic care ranks reachable items in one search.
+The [Build mode concept](BuildModeConcept.png) guides the icon toolbar, cottage filters and catalog. Grid input uses one-metre tiles, half- or quarter-tile object positions and 45° turns. Existing world-space saves keep their original geometry. Room costs include the enclosed floor. Arc previews use true arc length for pricing and short segments for rendering and collision. In Live mode a click targets a tile, right-click acts immediately and Shift queues. A* searches eight neighbors on a quarter-metre grid and clear walking segments allow smooth motion.
+
+Residents normally seek care below 70. Urgency rises with the square of a need's deficit and increases more sharply below 35. Expected benefit, distance and traits help rank activities. Intelligent residents can also seek company and entertainment between walks. Each resident tries up to eight ranked options and uses the same routes and reservations as player orders.
 
 ## Visual overhaul and construction
 
@@ -54,7 +58,7 @@ See the [implementation sequence and acceptance checks](VisualOverhaul.md). The 
 
 ### Neighborhood life
 
-> Let a household visit another property, meet neighbors and return home without losing building changes. Persist multiple households per world. Add autonomous conversations, career schedules and a weekly household budget. Test two households over one week and verify that no shift pays twice.
+> Let a household visit another property, meet neighbors and return home without losing building changes. Persist multiple households per world. Add career schedules and a weekly household budget. Test two households over one week and verify that no shift pays twice.
 
 ### Release quality
 

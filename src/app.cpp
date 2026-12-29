@@ -676,7 +676,7 @@ void App::pick(const Input& in) {
             default:
                 hint = std::string("Use ") + label(obj->type);
             }
-            if (game.working() || game.moving() || game.busy()) hint = "Queue   /   " + hint;
+            if (game.willQueue()) hint = "Queue   /   " + hint;
             ui.pointing = true;
         }
         if (in.press && !in.shift) {
@@ -790,12 +790,13 @@ void App::inGame(const Input& in, float dt) {
     ui.enabled = dialog == Dialog::None;
     if (screen == Screen::Live && ui.enabled && game.speed && dt > 0) {
         bool working = game.working(), moving = game.moving(), busy = game.busy();
+        const bool automatic = game.automaticAction();
         game.tick(dt);
         dirty = true;
         if (working && !game.working()) {
             play("pay");
             say(game.message);
-        } else if ((moving && !game.moving()) || (busy && !game.busy()))
+        } else if (!automatic && ((moving && !game.moving()) || (busy && !game.busy())))
             say(game.message);
     }
     if (screen == Screen::Build)

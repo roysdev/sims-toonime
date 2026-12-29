@@ -222,33 +222,52 @@ bool canTalk(const House& house, const Resident& a, const Resident& b) {
     return separation({a.x, a.z}, {b.x, b.z}) <= 1.45f && clearLine(house, {a.x, a.z}, {b.x, b.z});
 }
 
-// Lower scores are more urgent. Prefer full recovery over a partial alternative.
-float urgency(const Game& game, Tool type) {
-    const auto low = [](float need) { return need <= 30 ? need : 100.f; };
+// Separate random streams keep a housemate's choices independent of selection.
+std::minstd_rand residentRandom(int world, int lot, int index) {
+    std::minstd_rand stream(1 + index + 4 * (lot + 3 * world));
+    stream.discard(3);
+    return stream;
+}
+
+// Stories Engine's need curve. Distress steepens the squared deficit below 35.
+float urgency(float value, float seek = 70.f) {
+    if (value >= seek) return 0;
+    const float deficit = 1.f - value / 100.f;
+    return deficit * deficit * (1.f + 3.f * std::max(0.f, 35.f - value) / 35.f);
+}
+
+// Weight the benefits applied by finishUse. A creative resident particularly
+// likes sketching and reading, while an active one prefers the garden.
+float benefit(const Resident& r, Tool type, float fun, float social) {
     switch (type) {
     case Tool::Bed:
-        return low(game.energy);
+        return urgency(r.energy) * 100;
     case Tool::Fridge:
-        return low(game.hunger);
-    case Tool::Shower:
-        return low(game.hygiene);
-    case Tool::Desk:
-        return low(game.fun);
-    case Tool::Sofa:
-        return std::min(low(game.fun) + 5, low(game.energy) + 12);
-    case Tool::Plant:
-        return low(game.fun) + 15;
-    case Tool::Toilet:
-        return low(game.bladder);
-    case Tool::Sink:
-        return low(game.hygiene) + 15;
     case Tool::Table:
     case Tool::Counter:
-        return low(game.hunger) + 5;
+        return urgency(r.hunger) * 100;
+    case Tool::Shower:
+        return urgency(r.hygiene) * 100;
+    case Tool::Desk:
+        return fun * (r.person.trait == 0 ? 125 : 100) + social * 35;
+    case Tool::Sofa:
+        return fun * 50 + urgency(r.energy) * 25;
+    case Tool::Chair:
+        return urgency(r.energy) * 20;
+    case Tool::Plant:
+        return fun * 15;
+    case Tool::Toilet:
+        return urgency(r.bladder) * 100;
+    case Tool::Sink:
+        return urgency(r.hygiene) * 40;
+    case Tool::Lamp:
     case Tool::Bookcase:
-        return low(game.fun) + 2;
+        return fun * (r.person.trait == 0 ? 70 : 50);
+    case Tool::Tree:
+    case Tool::Flowers:
+        return fun * (r.person.trait == 2 ? 40 : 25);
     default:
-        return 100;
+        return 0;
     }
 }
 
@@ -443,6 +462,7 @@ bool Game::buy(int worldIndex, int lotIndex) {
         constexpr int positions[] = {0, 1, -1, 2};
         member(i).x = site.size / 2 + .5 + positions[i];
         member(i).z = site.size - 1.5;
+        member(i).random = residentRandom(world, lot, i);
     }
     message = std::string("Welcome to ") + site.name + "!";
     return true;
@@ -774,6 +794,7 @@ bool Game::redo() {
 
 std::string Resident::actionName() const {
     if (working()) return "At work";
+    if (exploring()) return "Exploring";
     if (moving()) return "Walking";
     if (socializing()) return joking ? "Telling a joke" : "Chatting";
     if (busy() && isFurniture(pending)) return catalog[int(pending)].activity;
@@ -811,7 +832,7 @@ bool Game::schedule(Command cmd) {
     if (!size() || (!inside(cmd.at, size()) && !house.objectAt(cmd.at)) || cmd.partner >= count() ||
         cmd.partner == focus)
         return false;
-    if (!busy() && !moving() && !working() && queue.empty()) {
+    if (!willQueue()) {
         return cmd.partner < 0 ? interact(cmd.at) : socialize(cmd.partner, cmd.joke);
     }
     if (queued() >= 6) {
@@ -830,7 +851,7 @@ bool Game::enqueueSocial(int i, bool joke) {
 }
 bool Game::socialize(int i, bool joke) {
     if (working() || !size() || i < 0 || i >= count() || i == focus) return false;
-    if (!navigate(member(i).cell(), i, joke)) {
+    if (!navigate({{}, i, joke})) {
         message = "They are busy or out of reach.";
         return false;
     }
@@ -846,7 +867,7 @@ bool Game::interact(Cell c) {
         message = "Choose a spot on your lot.";
         return false;
     }
-    if (navigate(c)) {
+    if (navigate({c})) {
         queue.clear();
         return true;
     }
@@ -854,8 +875,20 @@ bool Game::interact(Cell c) {
     return false;
 }
 
+float Resident::randomUnit() {
+    return float(random()) / float(random.max());
+}
+
+void Resident::setAutonomy(Autonomy next) {
+    if (mode == next) return;
+    mode = next;
+    if (automatic && (mode == Autonomy::Off || pending == Tool::Count)) interrupt();
+    autonomyDelay = 0;
+}
+
 void Resident::interrupt() {
     if (moving() || busy()) autonomyDelay = 15;
+    automatic = false;
     route.clear();
     pending = Tool::Count;
     target = {-1, -1};
@@ -887,18 +920,45 @@ std::optional<Cell> Game::groundTarget(Cell point) const {
     return nearest;
 }
 
-// A* to a clicked destination or reachable interaction position. Auto care has
-// no fixed target, so the same search uses zero heuristic and ranks reachable items.
-bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke) {
-    const Object* item = goal && partnerIndex < 0 ? house.objectAt(*goal) : nullptr;
+// Both player orders and autonomous choices use the same routes and reservations.
+// A failed search must leave the current action (and the other resident) intact.
+bool Game::navigate(Command cmd, bool fromAI) {
+    const auto* item = cmd.partner < 0 ? house.objectAt(cmd.at) : nullptr;
     if (item && reserved(item->at)) return false;
-    if (partnerIndex >= 0) {
-        const auto& other = member(partnerIndex);
-        if (other.working() || other.busy() || other.moving()) return false;
+    Object companion{};
+    if (cmd.partner >= 0) {
+        const auto& other = member(cmd.partner);
+        if (other.working() || other.busy() || (other.moving() && (fromAI || !other.exploring()))) return false;
         for (int i = 0; i < count(); ++i)
-            if (i != focus && member(i).partner == partnerIndex) return false;
-        goal = Cell{other.x, other.z};
+            if (i != focus && member(i).partner == cmd.partner) return false;
+        cmd.at = {other.x, other.z};
+        companion = {other.cell(), Tool::Count, 0};
     }
+    if (house.metric) {
+        if (!navigateMetric(cmd.at, item, cmd.partner)) return false;
+    } else if (!navigateGrid(cmd.at, cmd.partner >= 0 ? &companion : item)) {
+        return false;
+    }
+    automatic = fromAI;
+    partner = cmd.partner;
+    joking = cmd.joke;
+    if (partner >= 0) {
+        auto& other = member(partner);
+        if (other.moving()) other.interrupt();
+        message = "Joining " + other.person.name + ".";
+    } else if (item) {
+        pending = item->type;
+        target = item->at;
+        message = std::string("Going to ") + label(pending) + ".";
+    } else {
+        message = "Walking...";
+    }
+    if (!moving()) arrive();
+    return true;
+}
+
+// A* to a destination or reachable interaction position.
+bool Game::navigateMetric(Cell goal, const Object* item, int partnerIndex) {
     // Four walking cells per tile along each axis. Keep the exact origin for
     // interrupted walks, and exact endpoints for queued orders in existing saves.
     const int width = size() * 4;
@@ -913,17 +973,23 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
             if (i != focus) {
                 const auto& other = member(i);
                 Cell stop{other.x, other.z};
-                if (other.moving()) stop = {other.route.back().x + .5f, other.route.back().z + .5f};
+                // A housemate called over by the player stops where they are.
+                if (i != partnerIndex && other.moving())
+                    stop = {other.route.back().x + .5f, other.route.back().z + .5f};
                 if (separation(p, stop) < .42f) return false;
             }
         return true;
     };
-    const bool walk = goal && !item && partnerIndex < 0;
-    if (walk && (!inside(*goal, size()) || !available(*goal) || !vacant(house, *goal))) return false;
+    const bool walk = !item && partnerIndex < 0;
+    if (walk && (!inside(goal, size()) || !available(goal) || !vacant(house, goal))) return false;
+    if (walk && clearWalk(house, origin, goal)) {
+        interrupt();
+        if (separation(origin, goal) > .00001f) route.push_back({goal.x - .5f, goal.z - .5f});
+        return true;
+    }
     const auto heuristic = [&](Cell p) {
-        if (!goal) return 0.f;
         if (item) return approachDistance(p, *item);
-        return std::max(0.f, separation(p, *goal) - (walk ? .38f : 1.45f));
+        return std::max(0.f, separation(p, goal) - (walk ? .38f : 1.45f));
     };
     std::vector<int> previous(width * width, -1);
     std::vector<float> cost(width * width, std::numeric_limits<float>::infinity());
@@ -934,34 +1000,22 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
     cost[first] = 0;
     open.emplace(heuristic(origin), first);
     int destination = -1;
-    float best = 100;
     while (!open.empty()) {
         const int current = open.top().second;
         open.pop();
         if (closed[current]) continue;
         closed[current] = true;
         const Cell here = point(current);
-        if (goal) {
-            if (walk) {
-                if (separation(here, *goal) < .38f && clearWalk(house, here, *goal)) {
-                    destination = current;
-                    break;
-                }
-            } else if (available(here) &&
-                       (item ? inReach(house, here, *item)
-                             : separation(here, *goal) <= 1.45f && clearLine(house, here, *goal))) {
+        if (walk) {
+            if (separation(here, goal) < .38f && clearWalk(house, here, goal)) {
                 destination = current;
                 break;
             }
-        } else if (available(here)) {
-            for (const auto& candidate : house.objects) {
-                const float score = urgency(*this, candidate.type);
-                if (score < best && !reserved(candidate.at) && inReach(house, here, candidate)) {
-                    best = score;
-                    destination = current;
-                    item = &candidate;
-                }
-            }
+        } else if (available(here) &&
+                   (item ? inReach(house, here, *item)
+                         : separation(here, goal) <= 1.45f && clearLine(house, here, goal))) {
+            destination = current;
+            break;
         }
         for (int step : {-width, 1, width, -1, -width - 1, -width + 1, width - 1, width + 1}) {
             const int next = current + step;
@@ -979,7 +1033,7 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
     if (destination < 0) return false;
     interrupt();
     std::vector<Cell> path;
-    if (walk && separation(*goal, point(destination)) > .00001f) path.push_back(*goal);
+    if (walk && separation(goal, point(destination)) > .00001f) path.push_back(goal);
     for (int step = destination; step != first; step = previous[step])
         path.push_back(point(step));
     // Walk along free sightlines rather than imitating the sampled search lattice.
@@ -994,33 +1048,12 @@ bool Game::navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke)
         route.push_back({next.x - .5f, next.z - .5f});
         from = next;
     }
-    if (item) {
-        pending = item->type;
-        target = item->at;
-    }
-    partner = partnerIndex;
-    joking = joke;
-    message = item ? std::string("Going to ") + label(item->type) + "." : "Walking...";
-    if (!moving()) arrive();
     return true;
 }
 
-bool Game::navigate(std::optional<Cell> goal, int partnerIndex, bool joke) {
-    if (house.metric) return navigateMetric(goal, partnerIndex, joke);
+bool Game::navigateGrid(Cell goal, const Object* object) {
     const int width = size();
-    const Object* object = goal ? house.objectAt(*goal) : nullptr;
-    if (object && reserved(object->at)) return false;
-    Object companion{};
-    if (partnerIndex >= 0) {
-        const auto& other = member(partnerIndex);
-        if (other.working() || other.busy() || other.moving()) return false;
-        for (int i = 0; i < count(); ++i)
-            if (i != focus && member(i).partner == partnerIndex) return false;
-        companion = {other.cell(), Tool::Count, 0};
-        object = &companion;
-    }
     std::optional<Cell> destination;
-    float best = 100;
     const Cell start{static_cast<int>(x), static_cast<int>(z)};
     // Residents may pass through one another in a one-cell doorway, but cannot
     // claim the same destination or reserve the same furniture simultaneously.
@@ -1040,7 +1073,7 @@ bool Game::navigate(std::optional<Cell> goal, int partnerIndex, bool joke) {
     while (!open.empty()) {
         Cell here = open.front();
         open.pop();
-        if (goal && (object ? adjacentTo(house, here, *object) : here == *goal) && available(here)) {
+        if ((object ? adjacentTo(house, here, *object) : here == goal) && available(here)) {
             destination = here;
             break;
         }
@@ -1049,14 +1082,7 @@ bool Game::navigate(std::optional<Cell> goal, int partnerIndex, bool joke) {
             if (!inside(next, width) || previous[index(next)].x != -1 || blocked(house, here, side) ||
                 house.poolAt(next))
                 continue;
-            if (const auto* item = house.objectAt(next)) {
-                if (!goal && !reserved(item->at) && available(here) && urgency(*this, item->type) < best) {
-                    best = urgency(*this, item->type);
-                    destination = here;
-                    object = item;
-                }
-                continue;
-            }
+            if (house.objectAt(next)) continue;
             previous[index(next)] = here;
             open.push(next);
         }
@@ -1066,18 +1092,74 @@ bool Game::navigate(std::optional<Cell> goal, int partnerIndex, bool joke) {
     for (Cell step = *destination; step != start; step = previous[index(step)])
         route.push_front(step);
     if (x != start.x + 0.5 || z != start.z + 0.5) route.push_front(start);
-    if (partnerIndex >= 0) {
-        partner = partnerIndex;
-        joking = joke;
-    } else if (object) {
-        pending = object->type;
-        target = object->at;
-    }
-    message = partner >= 0 ? "Joining " + member(partner).person.name + "."
-              : object     ? std::string("Going to ") + label(pending) + "."
-                           : "Walking...";
-    if (!moving()) arrive();
     return true;
+}
+
+bool Game::chooseActivity() {
+    // Comfortable residents occasionally look for company or a hobby between walks.
+    const bool leisure = mode == Autonomy::Intelligent && randomUnit() < .35f;
+    const float play = urgency(fun, leisure ? 80.f : 70.f);
+    const float company = urgency(social, leisure ? 80.f : 70.f);
+    if (!play && !company && std::min({hunger, energy, hygiene, bladder}) >= 70) return false;
+
+    struct Choice {
+        Command command;
+        float score;
+    };
+    std::vector<Choice> choices;
+    const Cell here{x, z};
+    for (const auto& item : house.objects) {
+        const float gain = benefit(*this, item.type, play, company);
+        if (gain <= 0 || reserved(item.at)) continue;
+        const Cell center = centerOf(item);
+        choices.push_back({{house.metric ? center : item.at}, gain / (1 + separation(here, center))});
+    }
+    if (mode == Autonomy::Intelligent && (company || play)) {
+        for (int i = 0; i < count(); ++i) {
+            const auto& other = member(i);
+            if (i == focus || other.mode != Autonomy::Intelligent || other.working() || other.moving() ||
+                other.busy() || other.queued() ||
+                std::min({other.hunger, other.energy, other.hygiene, other.bladder}) < 35)
+                continue;
+            const bool joke = play > company || (play && randomUnit() < .5f);
+            const float gain = company * 45 + (joke ? play * 30 : 0);
+            const float affinity = (person.trait == 1 ? 1.5f : 1.f) + friendship(i) * .0025f;
+            choices.push_back({{{}, i, joke}, gain * affinity / (1 + separation(here, {other.x, other.z}))});
+        }
+    }
+    // Try the strongest offers first. Bound path searches even on a lot full of
+    // unreachable furniture and keep equal scores in placement/household order.
+    std::stable_sort(choices.begin(), choices.end(),
+                     [](const auto& a, const auto& b) { return a.score > b.score; });
+    for (size_t i = 0; i < choices.size() && i < 8; ++i)
+        if (navigate(choices[i].command, true)) return true;
+    return false;
+}
+
+bool Game::wander() {
+    // The lot bounds the resident's home range. Favor rooms, then try the yard
+    // and nearby tiles so an inaccessible house doesn't strand anyone outside.
+    const auto sample = [&](int count) { return std::uniform_int_distribution<int>(0, count - 1)(random); };
+    const bool indoors = randomUnit() < (person.trait == 2 ? .55f : .8f);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        Cell tile;
+        if (indoors && attempt < 4 && !house.floors.empty()) {
+            tile = house.floors[sample(int(house.floors.size()))];
+        } else if (indoors && attempt < 4 && !house.regions.empty()) {
+            const auto& r = house.regions[sample(int(house.regions.size()))];
+            if (r.type != Tool::Room && r.type != Tool::Floor) continue;
+            tile = {std::floor(r.at.x + randomUnit() * r.width), std::floor(r.at.z + randomUnit() * r.depth)};
+        } else if (attempt < 6) {
+            tile = {sample(size()), sample(size())};
+        } else {
+            tile = neighbor(cell(), sample(4));
+        }
+        const Cell center{tile.x + .5f, tile.z + .5f};
+        if (!inside(tile, size()) || separation({x, z}, center) < (attempt < 6 ? 1.75f : .5f)) continue;
+        const Cell destination = house.metric ? center : tile;
+        if (!house.objectAt(destination) && navigate({destination}, true)) return true;
+    }
+    return false;
 }
 
 void Game::arrive() {
@@ -1097,7 +1179,9 @@ void Game::arrive() {
     const auto* item = house.atAnchor(target);
     if (!item) {
         message = "Arrived.";
-        autonomyDelay = 15;
+        // Three seconds at normal speed, varied by +/-40% as in AniBehavior.
+        autonomyDelay = automatic ? 9 * (.6f + .8f * randomUnit()) : 15;
+        automatic = false;
         return;
     }
     const Cell span = footprint(pending, item->rotation);
@@ -1185,6 +1269,7 @@ void Game::finishUse() {
     }
     pending = Tool::Count;
     target = {-1, -1};
+    automatic = false;
     autonomyDelay = 20;
 }
 
@@ -1301,8 +1386,7 @@ void Game::tickResident(double elapsed) {
             if (!queue.empty()) {
                 const auto cmd = queue.front();
                 queue.pop_front();
-                Cell destination = cmd.partner < 0 ? cmd.at : member(cmd.partner).cell();
-                if (!navigate(destination, cmd.partner, cmd.joke)) message = "Skipped an unavailable action.";
+                if (!navigate(cmd)) message = "Skipped an unavailable action.";
                 continue;
             }
             bool inConversation = false;
@@ -1312,7 +1396,7 @@ void Game::tickResident(double elapsed) {
                 advance(remaining);
                 return;
             }
-            if (!autonomy) {
+            if (mode == Autonomy::Off) {
                 autonomyDelay = std::max(0.0, autonomyDelay - remaining);
                 advance(remaining);
                 return;
@@ -1321,12 +1405,7 @@ void Game::tickResident(double elapsed) {
                 consume(autonomyDelay);
                 continue;
             }
-            if (std::min({energy, hunger, fun, hygiene, bladder}) <= 30 && navigate(std::nullopt)) continue;
-            if (social <= 30) {
-                for (int i = 0; i < count(); ++i)
-                    if (i != focus && navigate(member(i).cell(), i, false)) break;
-                if (moving() || busy()) continue;
-            }
+            if (chooseActivity() || (mode == Autonomy::Intelligent && wander())) continue;
             autonomyDelay = 20;
             continue;
         }
@@ -1447,6 +1526,9 @@ bool Game::valid() const {
             return false;
         if (!(r.autonomyDelay >= 0 && r.autonomyDelay <= 20) || !(r.useLeft >= 0) || (r.moving() && r.busy()))
             return false;
+        if (r.automatic && (r.mode == Autonomy::Off || (!r.moving() && !r.busy()) || r.queued() ||
+                            (r.mode == Autonomy::Basic && r.pending == Tool::Count)))
+            return false;
         for (int j = 0; j < count(); ++j)
             if (friends[i][j] < 0 || friends[i][j] > 100 || friends[i][j] != friends[j][i]) return false;
         for (const auto& cmd : r.queue)
@@ -1505,7 +1587,7 @@ bool Game::save(const std::filesystem::path& path) {
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 7\n"
+    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 8\n"
         << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
         << house.metric << ' ' << house.regions.size() << '\n';
     for (const auto& r : house.regions)
@@ -1538,8 +1620,9 @@ bool Game::save(const std::filesystem::path& path) {
             << assetKey(r.pending) << ' ' << r.route.size() << '\n';
         for (Cell c : r.route)
             out << c.x << ' ' << c.z << '\n';
-        out << r.autonomy << ' ' << r.autonomyDelay << ' ' << r.useLeft << ' ' << r.target.x << ' '
-            << r.target.z << ' ' << r.partner << ' ' << r.joking << ' ' << r.queue.size() << '\n';
+        out << int(r.mode) << ' ' << r.autonomyDelay << ' ' << r.useLeft << ' ' << r.target.x << ' '
+            << r.target.z << ' ' << r.partner << ' ' << r.joking << ' ' << r.queue.size() << '\n'
+            << r.automatic << ' ' << r.random << '\n';
         for (auto cmd : r.queue)
             out << cmd.at.x << ' ' << cmd.at.z << ' ' << cmd.partner << ' ' << cmd.joke << '\n';
         for (int j = 0; j < count(); ++j)
@@ -1566,7 +1649,7 @@ bool Game::load(const std::filesystem::path& path) {
     Game g;
     std::string tag;
     int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 7) return false;
+    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 8) return false;
     if (version < 4) {
         if (!(in >> std::quoted(g.person.name) >> g.person.female >> g.person.skin >> g.person.hair >>
               g.person.outfit))
@@ -1652,8 +1735,12 @@ bool Game::load(const std::filesystem::path& path) {
         if (!readCount(r.route, g.house.metric ? 16 * n * n + 1 : n * n)) return false;
         for (Cell& c : r.route)
             if (!(in >> c.x >> c.z)) return false;
+        // Versions 3-7 stored Auto care as 0 (Off) or 1 (Basic).
+        int mode = 0;
         if (version >= 3) {
-            if (!(in >> r.autonomy >> r.autonomyDelay >> r.useLeft >> r.target.x >> r.target.z)) return false;
+            if (!(in >> mode >> r.autonomyDelay >> r.useLeft >> r.target.x >> r.target.z) || mode < 0 ||
+                mode > (version >= 8 ? 2 : 1))
+                return false;
         } else if (g.moving() && isFurniture(g.pending) && inside(g.route.back(), n)) {
             // Older saves stored only the item type and the resident's approach cell.
             for (const auto& item : g.house.objects) {
@@ -1663,8 +1750,11 @@ bool Game::load(const std::filesystem::path& path) {
                 }
             }
         }
+        r.mode = static_cast<Autonomy>(mode);
+        if (version < 8) r.random = residentRandom(g.world, g.lot, i);
         if (version >= 4) {
             if (!(in >> r.partner >> r.joking) || !readCount(r.queue, 6)) return false;
+            if (version >= 8 && !(in >> r.automatic >> r.random)) return false;
             for (auto& cmd : r.queue)
                 if (!(in >> cmd.at.x >> cmd.at.z >> cmd.partner >> cmd.joke)) return false;
             for (int j = 0; j < g.count(); ++j)
@@ -1673,7 +1763,8 @@ bool Game::load(const std::filesystem::path& path) {
     }
     if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;
     *this = std::move(g);
-    message = "Welcome home, " + person.name + "!";
+    message = version < 8 ? "Choose AI / Intelligent for each resident to let them explore."
+                          : "Welcome home, " + person.name + "!";
     return true;
 }
 

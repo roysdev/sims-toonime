@@ -4,6 +4,7 @@
 #include <deque>
 #include <filesystem>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -140,6 +141,8 @@ struct Career {
 };
 extern const std::array<Career, 3> careers;
 
+enum class Autonomy { Off, Basic, Intelligent };
+
 struct Resident {
     Character person;
     double x = 0, z = 0;
@@ -149,8 +152,11 @@ struct Resident {
     long long earned = 0;
     int career = -1, level = 0, shifts = 0; // Level 0..2, promotion every three shifts
     double workLeft = 0;                    // In-game minutes
-    bool autonomy = false;
     std::string message;
+    Autonomy autonomy() const { return mode; }
+    void setAutonomy(Autonomy next);
+    bool automaticAction() const { return automatic; }
+    bool willQueue() const { return working() || queued() || (!automatic && (moving() || busy())); }
     bool moving() const { return !route.empty(); }
     bool busy() const { return useLeft > 0; }
     bool socializing() const { return partner >= 0 && busy(); }
@@ -176,6 +182,11 @@ struct Resident {
     double useLeft = 0, autonomyDelay = 0;
     int lastShift = 0, partner = -1;
     bool joking = false;
+    Autonomy mode = Autonomy::Intelligent;
+    bool automatic = false;
+    std::minstd_rand random;
+    bool exploring() const { return automatic && moving() && pending == Tool::Count && partner < 0; }
+    float randomUnit();
     void interrupt();
 };
 
@@ -196,7 +207,7 @@ class Game : public Resident {
     bool select(int i);
     int friendship(int i) const;
     bool socialize(int i, bool joke = false);
-    // Start at once if idle, otherwise append to this resident's six waiting actions.
+    // Player orders replace autonomous actions and queue behind other player orders.
     bool enqueueSocial(int i, bool joke = false);
     bool enqueue(Cell c);
     bool cancelCurrent();
@@ -247,8 +258,11 @@ class Game : public Resident {
     Quote evaluateStarter(House& next, bool furnished) const;
     void commit(House&& next, int cost);
     bool restore(std::deque<Edit>& from, std::deque<Edit>& to);
-    bool navigate(std::optional<Cell> goal, int partnerIndex = -1, bool joke = false);
-    bool navigateMetric(std::optional<Cell> goal, int partnerIndex, bool joke);
+    bool chooseActivity();
+    bool wander();
+    bool navigate(Command cmd, bool fromAI = false);
+    bool navigateGrid(Cell goal, const Object* object);
+    bool navigateMetric(Cell goal, const Object* item, int partnerIndex);
     void arrive();
     void finishUse();
     void finishShift();

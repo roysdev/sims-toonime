@@ -31,6 +31,12 @@ struct TestSave {
     }
 };
 
+// Fixtures that deliberately leave a resident at a specific location for hours.
+void manualControl(Game& game) {
+    for (int i = 0; i < game.count(); ++i)
+        game.member(i).setAutonomy(Autonomy::Off);
+}
+
 void lots() {
     for (int w = 0; w < 3; ++w) {
         for (int l = 0; l < 3; ++l) {
@@ -98,6 +104,7 @@ void construction() {
 
 void historyAndMoney() {
     Game g;
+    manualControl(g);
     CHECK(g.buy(0, 0));
     const Plan room{Tool::Room, {0, 0}, {2, 2}};
     const int cost = g.quote(room).cost;
@@ -152,6 +159,7 @@ void starterHome() {
     CHECK(!empty.starter());
     for (int i = 0; i < 3; ++i) {
         Game g;
+        manualControl(g);
         CHECK(g.buy(i, i));
         const int balance = g.funds;
         const auto q = g.starterQuote();
@@ -173,6 +181,7 @@ void starterHome() {
         }
     }
     Game occupied;
+    manualControl(occupied);
     CHECK(occupied.buy(0, 0) && occupied.interact({2, 3}));
     occupied.tick(10);
     CHECK(!occupied.starter() && occupied.house.objects.empty() && !occupied.canUndo());
@@ -212,6 +221,7 @@ void movement() {
 
 void needs() {
     Game g;
+    manualControl(g);
     CHECK(g.buy(0, 0));
     g.speed = 3;
     g.tick(24);
@@ -249,10 +259,11 @@ void timedActions() {
     g.tick(100);
     CHECK(g.actionLeft() == 14);
     TestSave save;
-    g.autonomy = true;
+    g.setAutonomy(Autonomy::Basic);
     CHECK(g.save(save.path));
     Game resumed;
-    CHECK(resumed.load(save.path) && resumed.autonomy && resumed.activity() == Tool::Fridge);
+    CHECK(resumed.load(save.path) && resumed.autonomy() == Autonomy::Basic &&
+          resumed.activity() == Tool::Fridge);
     CHECK(resumed.activeObject()->at == Cell{7, 10} && resumed.actionLeft() == 14);
     resumed.speed = 3;
     resumed.tick(0.25);
@@ -267,13 +278,14 @@ void timedActions() {
 
 void automaticCare() {
     Game g;
+    g.setAutonomy(Autonomy::Off);
     CHECK(g.buy(0, 0) && g.build({Tool::Room, {0, 0}, {3, 3}}));
     CHECK(g.build({Tool::Fridge, {2, 2}}) && g.build({Tool::Shower, {7, 10}}));
     g.hunger = 1;
     g.hygiene = 15;
     g.tick(1);
-    CHECK(!g.busy() && !g.moving()); // Off by default.
-    g.autonomy = true;
+    CHECK(!g.busy() && !g.moving());
+    g.setAutonomy(Autonomy::Basic);
     g.tick(1);
     CHECK(g.activity() == Tool::Shower && g.actionLeft() == 12); // Fridge inaccessible.
     g.tick(4);
@@ -291,7 +303,7 @@ void automaticCare() {
 
     Game retry;
     CHECK(retry.buy(0, 0));
-    retry.autonomy = true;
+    retry.setAutonomy(Autonomy::Basic);
     retry.hunger = 10;
     retry.tick(1);
     CHECK(!retry.moving() && !retry.busy());
@@ -300,6 +312,120 @@ void automaticCare() {
     CHECK(!retry.busy()); // Failed searches back off.
     retry.tick(5);
     CHECK(retry.busy() && retry.activity() == Tool::Fridge);
+}
+
+void autonomousWalks() {
+    for (bool metric : {false, true}) {
+        Game g;
+        CHECK(g.addResident({"Sana"}) && g.buy(0, 0) && g.select(1));
+        g.house.metric = metric;
+        g.speed = 0;
+        g.tick(1);
+        CHECK(!g.moving() && !g.member(0).moving());
+        g.speed = 1;
+        g.tick(.1);
+        CHECK(g.selected() == 1);
+        for (int i = 0; i < g.count(); ++i) {
+            const auto& r = g.member(i);
+            CHECK(r.autonomy() == Autonomy::Intelligent && r.automaticAction() && r.moving());
+            CHECK(std::hypot(r.x - (6.5 + i), r.z - 10.5) > .29);
+        }
+        TestSave save;
+        Game loaded;
+        CHECK(g.save(save.path) && loaded.load(save.path) && loaded.automaticAction());
+        bool rested = false, resumed = false;
+        for (int step = 0; step < 100; ++step) {
+            g.tick(.2);
+            loaded.tick(.2);
+            CHECK(g.x == loaded.x && g.z == loaded.z && g.actionName() == loaded.actionName());
+            CHECK(g.member(0).x == loaded.member(0).x && g.member(0).z == loaded.member(0).z);
+            if (!g.moving() && !g.busy()) rested = true;
+            if (rested && g.moving()) resumed = true;
+        }
+        CHECK(rested && resumed);
+
+        // A player can call over a wandering housemate. Neither resumes wandering mid-chat.
+        CHECK(loaded.load(save.path) && loaded.enqueueSocial(0));
+        CHECK(loaded.queued() == 0 && !loaded.automaticAction() && !loaded.member(0).moving());
+        loaded.tick(6);
+        CHECK(loaded.friendship(0) > 0);
+        CHECK(loaded.load(save.path));
+        loaded.setAutonomy(Autonomy::Basic);
+        loaded.tick(10);
+        CHECK(!loaded.moving() && !loaded.busy());
+    }
+}
+
+void autonomousChoices() {
+    for (bool metric : {false, true}) {
+        Game g;
+        CHECK(g.addResident({"Mika"}) && g.buy(0, 0) && g.select(0));
+        CHECK(g.build({Tool::Fridge, {6, 9}}) && g.build({Tool::Bookcase, {5, 10}}));
+        g.house.metric = metric;
+        g.hunger = g.member(1).hunger = 10;
+        g.fun = 45;
+        g.member(1).setAutonomy(Autonomy::Basic);
+        g.tick(.1);
+        CHECK(g.automaticAction() && g.activity() == Tool::Fridge);
+        CHECK(!g.member(1).busy() && !g.member(1).moving()); // One fridge, one reservation.
+        CHECK(!g.willQueue() && g.enqueue({0, 0}) && g.moving() && !g.automaticAction());
+        CHECK(g.willQueue() && g.enqueue({1, 1}) && g.queued() == 1);
+        g.setAutonomy(Autonomy::Off);
+        g.tick(10);
+        CHECK(!g.moving() && !g.busy() && !g.queued() && g.cell() == Cell{1, 1});
+        CHECK(g.hunger < 10 && g.member(1).activity() == Tool::Fridge);
+        g.tick(6);
+        CHECK(g.member(1).hunger > 95);
+
+        Game pair;
+        CHECK(pair.addResident({"Mika"}) && pair.buy(0, 0) && pair.select(0));
+        pair.house.metric = metric;
+        pair.social = 25;
+        pair.tick(.1);
+        CHECK(pair.automaticAction() && pair.socializing() && !pair.member(1).moving());
+        pair.tick(5);
+        CHECK(pair.social > 65 && pair.friendship(1) == 12);
+
+        Game trapped;
+        CHECK(trapped.buy(0, 0) && trapped.build({Tool::Room, {5, 9}, {7, 11}}));
+        CHECK(trapped.build({Tool::Fridge, {6, 8}}));
+        trapped.house.metric = metric;
+        trapped.hunger = 1;
+        bool moved = false;
+        for (int step = 0; step < 100; ++step) {
+            trapped.tick(.2);
+            moved |= trapped.moving();
+            CHECK(trapped.x >= 5 && trapped.x < 8 && trapped.z >= 9 && !trapped.busy());
+        }
+        CHECK(moved && trapped.hunger == 0);
+        CHECK(trapped.build({Tool::Door, {6, 9}, {}, 0, 0}));
+        trapped.tick(16);
+        CHECK(trapped.hunger > 95);
+    }
+}
+
+void autonomousHousehold() {
+    Game g;
+    CHECK(g.addResident({"Sana"}) && g.addResident({"Lee"}) && g.addResident({"Kai"}));
+    CHECK(g.buy(0, 0) && g.starter(true));
+    g.house.metric = true;
+    std::array<bool, 4> walked{}, usedFurniture{};
+    TestSave save;
+    g.speed = 3;
+    for (int step = 0; step < 240; ++step) {
+        g.tick(.05);
+        for (int i = 0; i < g.count(); ++i) {
+            const auto& r = g.member(i);
+            walked[i] |= r.moving();
+            usedFurniture[i] |= g.activeObject(i) != nullptr;
+            if (g.activeObject(i))
+                for (int j = 0; j < i; ++j)
+                    CHECK(g.activeObject(i) != g.activeObject(j));
+        }
+        if (step % 20 == 0) CHECK(g.save(save.path) && g.load(save.path));
+    }
+    for (int i = 0; i < g.count(); ++i)
+        CHECK(walked[i] && usedFurniture[i] && g.member(i).hunger > 35 && g.member(i).bladder > 35);
 }
 
 void employment() {
@@ -388,7 +514,7 @@ void olderSaves() {
                                  << "6.5 10.5 0 5 80 80 80\n-1 0 0 0 0\n0\n0\n1\n8 10 6 0\n6 1\n7 10\nEND\n";
         Game g;
         CHECK(g.load(save.path) && g.person.studioModel == (version == 2) && g.moving());
-        CHECK(!g.autonomy && !g.busy());
+        CHECK(g.autonomy() == Autonomy::Off && !g.busy());
         g.tick(1);
         CHECK(g.activity() == Tool::Fridge && g.activeObject()->at == Cell{8, 10});
     }
@@ -406,11 +532,26 @@ void olderSaves() {
         std::ifstream f(save.path);
         std::string data((std::istreambuf_iterator<char>(f)), {});
         f.close();
-        CHECK(data.starts_with("DAYBLOOM 7") && data.find("flor.ue5") != std::string::npos);
+        CHECK(data.starts_with("DAYBLOOM 8") && data.find("flor.ue5") != std::string::npos);
         CHECK(old.load(save.path) && old.activity() == Tool::Fridge && old.actionLeft() == 12);
         data.replace(data.find("fridge"), 6, "bogus");
         std::ofstream(save.path) << data;
         CHECK(!old.load(save.path) && old.activity() == Tool::Fridge);
+    }
+    // The old Auto care switch maps to Basic or Off. An old walk is player-directed.
+    for (int care : {0, 1}) {
+        std::ofstream(save.path) << "DAYBLOOM 7\n0 0 8000 1 600 1\n1 0\n0\n0\n0\n0\n1 0\n"
+                                 << "\"Lia\" flor.ue5 0 2 1 1 1 2 0 0 0\n6.5 10.5 0 85 80 80 80 80 80\n"
+                                 << "-1 0 0 0 0 0\nidle 1\n7 10\n"
+                                 << care << " 0 0 -1 -1 -1 0 0\n0\nEND\n";
+        Game old;
+        CHECK(old.load(save.path) && old.willQueue() && !old.automaticAction());
+        CHECK(old.autonomy() == (care ? Autonomy::Basic : Autonomy::Off));
+        old.setAutonomy(Autonomy::Intelligent);
+        old.tick(1);
+        CHECK(old.x == 7.5 && !old.moving());
+        old.tick(4.5);
+        CHECK(old.moving() && old.automaticAction());
     }
     // A forged action cannot pay out without a reachable item and plausible duration.
     Game g;
@@ -457,6 +598,7 @@ void expandedHousehold() {
 void friendsAndActions() {
     Game g;
     CHECK(g.addResident({"Mika"}) && g.buy(0, 0) && g.select(0));
+    manualControl(g);
     g.social = 5;
     g.member(1).social = 5;
     CHECK(g.socialize(1) && g.socializing() && g.queued() == 0);
@@ -492,6 +634,7 @@ void furnishedHomes() {
     for (int index = 0; index < 3; ++index) {
         Game g;
         CHECK(g.addResident({"Kai"}) && g.addResident({"Mira"}) && g.addResident({"Sam"}));
+        manualControl(g);
         CHECK(g.buy(index, index));
         int balance = g.funds;
         auto q = g.starterQuote(true);
@@ -722,6 +865,7 @@ void metricConstruction() {
 void metricResidents() {
     Game g;
     CHECK(g.addResident({"Sana"}) && g.addResident({"Lee"}) && g.buy(0, 0));
+    manualControl(g);
     g.house.metric = true;
     CHECK(g.starter(true) && g.house.metric);
     TestSave save;
@@ -932,6 +1076,9 @@ int main() {
         needs();
         timedActions();
         automaticCare();
+        autonomousWalks();
+        autonomousChoices();
+        autonomousHousehold();
         employment();
         persistence();
         overnightShift();

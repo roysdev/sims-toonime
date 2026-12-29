@@ -31,3 +31,7 @@ Keep construction lines and placement markers in Build. Hovering over open groun
 ### 10:07 · Claude Code · Painted PBR materials
 
 The first texture pass made the world look too realistic. The revised [17 material sets](Materials.md) use broad color shapes and soft relief. Keep grain and photographic wear out of the artwork. Each set retains albedo, a tangent normal and packed occlusion, roughness and metalness. Compare the material samples with the missing-texture fallback before replacing a set.
+
+### 11:27 · Codex · Resident autonomy
+
+New residents start in **Intelligent** mode. They explore, seek care, use objects and socialize. The first player order takes priority. **Basic** covers needs and **Off** waits for orders. The [AI controls](../README.md#resident-ai) apply per resident. Save version 8 preserves the mode, current action and random state. Older Auto care settings map to Basic or Off.
