@@ -1,7 +1,9 @@
 #include "app.hpp"
+#include "measurements.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace toon {
@@ -104,6 +106,9 @@ void App::creator(const Input& in) {
             if (ui.hit(line)) p.trait = i;
         }
     } else if (creatorTab == 0) {
+        char height[32]{};
+        std::snprintf(height, sizeof(height), "Height   %.2f m", metric::residentHeight(p.female));
+        ui.text(height, x + 31, y + 618, 18, muted);
         step("Frame", p.build, {"Regular", "Slim", "Broad"}, 359);
         step("Face", p.face, {"Oval", "Angular", "Round"}, 412);
         palette("Skin tone", 466, p.skin, skinColor);
@@ -130,7 +135,7 @@ void App::creator(const Input& in) {
     bool names = true;
     for (int i = 0; i < game.count(); ++i)
         names &= game.member(i).person.name.find_first_not_of(' ') != std::string::npos;
-    if (!names) ui.text("Give each resident a name.", x + 31, y + 625, 18, berry);
+    if (!names) ui.text("Give each resident a name.", x + 440, y + 618, 18, berry, Font::Body, 1);
     if (ui.button({x + 31, y + 653, 111, 53}, "Back")) back();
     if (ui.button({x + 152, y + 653, 288, 53}, "Choose a world   >", Style::Sunny, names, 21))
         go(Screen::World);

@@ -2,6 +2,7 @@
 #include "layout.hpp"
 #include "camera.hpp"
 #include "materials.hpp"
+#include "measurements.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -391,7 +392,7 @@ const Object* pickObject(const House& house, glm::vec3 start, glm::vec3 directio
         auto d = objectSize(item.type);
         Cell a = toObjectLocal(item, {start.x, start.z});
         Cell b = toObjectLocal(item, {start.x + direction.x, start.z + direction.z});
-        glm::vec3 local{a.x, start.y, a.z}, ray{b.x - a.x, direction.y, b.z - a.z};
+        glm::vec3 local{a.x, start.y - metric::floorY, a.z}, ray{b.x - a.x, direction.y, b.z - a.z};
         glm::vec3 lo{-d.x * .5f, 0, -d.z * .5f}, hi{d.x * .5f, d.y, d.z * .5f};
         float entry = 0, exit = distance;
         for (int d = 0; d < 3; ++d) {
@@ -426,10 +427,12 @@ std::optional<Cell> pickWall(const House& house, const SceneOptions& view, glm::
         float along = glm::dot(from + direction * t, tangent) / glm::dot(tangent, tangent);
         if (along < 0 || along > 1) continue;
         float y = start.y + t * ray.y;
-        float top = wall.type == Tool::Fence         ? .86f
-                    : cutawayWall(wall, house, view) ? .22f
-                    : wall.type == Tool::HalfWall    ? 1.06f
-                                                     : 2.41f;
+        float top = (wall.type == Tool::HalfWall ? metric::halfWallHeight : metric::wallHeight) +
+                    metric::trimHeight * .5f;
+        if (wall.type == Tool::Fence)
+            top = metric::fenceHeight;
+        else if (cutawayWall(wall, house, view))
+            top = metric::cutHeight + metric::cutTrimHeight * .5f;
         if (y < 0 || y > top) continue;
         nearest = t;
         result = Cell{wall.at.x + along * tangent.x, wall.at.z + along * tangent.y};
@@ -450,8 +453,9 @@ void App::pick(const Input& in) {
         for (int i = 0; i < game.count(); ++i) {
             if (i == game.selected() || game.member(i).working()) continue;
             const auto& r = game.member(i);
-            auto feet = projectPixel(matrix, {r.x, 0, r.z}, {ui.w, ui.h});
-            auto head = projectPixel(matrix, {r.x, 1.9f, r.z}, {ui.w, ui.h});
+            auto feet = projectPixel(matrix, {r.x, metric::floorY, r.z}, {ui.w, ui.h});
+            auto head = projectPixel(
+                matrix, {r.x, metric::floorY + metric::residentHeight(r.person.female), r.z}, {ui.w, ui.h});
             auto shoulder = projectPixel(
                 matrix, {r.x + .36f * std::cos(view.yaw), 1, r.z - .36f * std::sin(view.yaw)}, {ui.w, ui.h});
             auto middle = projectPixel(matrix, {r.x, 1, r.z}, {ui.w, ui.h});
@@ -617,13 +621,15 @@ void App::pick(const Input& in) {
                     double arc = arcLength(plan);
                     std::snprintf(dims, sizeof(dims), "%.2f m arc   %d deg    ", arc, rotation >= 2 ? 180 : 90);
                 } else if (line)
-                    std::snprintf(dims, sizeof(dims), "%.0f tiles   %s    ", std::max(dx, dz),
+                    std::snprintf(dims, sizeof(dims), "%.2f m   %s    ", std::hypot(dx, dz),
                                   dx && dz ? "45 deg" : "");
                 else if (stretch)
-                    std::snprintf(dims, sizeof(dims), "%.0f x %.0f    ", dx, dz);
+                    std::snprintf(dims, sizeof(dims), "%.0f x %.0f m    ", dx, dz);
                 else if (isFurniture(tool)) {
                     float angle = rotationRadians(plan.rotation) * 180 / pi;
-                    std::snprintf(dims, sizeof(dims), "%s   %.0f deg    ", label(tool), angle);
+                    const auto size = objectSize(tool);
+                    std::snprintf(dims, sizeof(dims), "%s   %.2f x %.2f x %.2f m   %.0f deg    ", label(tool),
+                                  size.x, size.z, size.y, angle);
                 }
                 hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
             }
@@ -695,7 +701,8 @@ void App::pick(const Input& in) {
         float top = std::max(10.f, ui.mouse.y - 42);
         if (scene.preview && isFurniture(scene.preview->tool)) {
             const Cell center = scene.preview->start;
-            const auto above = projectPixel(matrix, {center.x, objectSize(tool).y, center.z}, {ui.w, ui.h});
+            const auto above =
+                projectPixel(matrix, {center.x, metric::floorY + objectSize(tool).y, center.z}, {ui.w, ui.h});
             if (above) {
                 left = std::clamp(above->x - w / 2, 5.f, ui.w - w - 5);
                 top = above->y - 74;

@@ -1,6 +1,7 @@
 #include "scene.hpp"
 #include "layout.hpp"
 #include "materials.hpp"
+#include "measurements.hpp"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -457,7 +458,12 @@ void resident(Mesh m, const Character& p, float time, bool walking, Tool use = T
     const V pants = smart ? rgb(0x373449) : sport ? rgb(0x284661) : rgb(0x40557b);
     float stride = walking ? std::sin(time * 10) : 0, breath = .006f * std::sin(time * 2.6f);
     float lift = .5f + .5f * std::sin(time * 3), bounce = .038f * std::abs(stride);
-    bool seated = use == Tool::Desk || use == Tool::Sofa || use == Tool::Chair || use == Tool::Toilet;
+    const auto seat = metric::seatFor(use);
+    constexpr float hipBase = .931f - .126f;
+    // Measured with each built-in mesh's default hairstyle in its rest pose.
+    const float referenceHeight = p.female ? 1.804f : 1.808f;
+    const float scale = metric::residentHeight(p.female) / referenceHeight;
+    if (seat.height) m.origin += up * (seat.height - hipBase * scale);
     float width = p.build == 1 ? .86f : p.build == 2 ? 1.19f : 1.f;
     float waist = width * (p.female ? .129f : .151f), chest = width * (p.female ? .157f : .183f);
     float hip = width * (p.female ? .172f : .159f);
@@ -467,9 +473,10 @@ void resident(Mesh m, const Character& p, float time, bool walking, Tool use = T
             float reach = side * stride;
             V ankle{.098f * width * side, .108f + std::max(0.f, reach) * .151f, reach * .346f};
             V knee{.089f * width * side, .509f + .079f * std::abs(reach), reach * .159f + .031f};
-            if (seated) {
-                knee = {side * .102f, .889f, .365f};
-                ankle = {side * .116f, p.female ? .433f : .471f, use == Tool::Desk ? .308f : .471f};
+            if (seat.height) {
+                const float ankleY = hipBase + .108f - seat.height / scale;
+                knee = {side * .102f, ankleY + .401f, .395f};
+                ankle = {side * .116f, ankleY, use == Tool::Desk ? .35f : .425f};
             }
             m.stem({side * hip * .48f, .929f + bounce, 0}, knee, .097f * width, pants, .696f);
             m.puff(knee, V(.068f * width), pants);
@@ -568,11 +575,12 @@ void resident(Mesh m, const Character& p, float time, bool walking, Tool use = T
     face(body.local({0, 1.644f + breath, 0},
                     yaw(.074f * std::sin(time * 1.3f)) * tilt(.025f * std::sin(time * 1.8f))),
          p, time, skin, hair, shirt, use == Tool::Bed);
-    float scale = p.female ? .933f : .996f;
     reshape(m, first, V(scale));
 }
 
-void plant(Mesh m, float k = 1) {
+void plant(Mesh m, float height) {
+    // Tallest leaf reaches from the soil to the tip of the first branch.
+    const float k = height / (.448f + (.306f + .329f) * std::cos(.27f));
     m.surface = Surface::Terracotta;
     m.ring({}, .195f * k, .195f * k, coral, 10, .397f * k, 1.33f);
     m.ring({0, .375f * k, 0}, .285f * k, .285f * k, cream, 10, .082f * k);
@@ -588,15 +596,21 @@ void plant(Mesh m, float k = 1) {
 
 void furniture(Mesh m, Tool type, bool occupied = false) {
     const auto first = m.out.size();
+    const auto size = objectSize(type);
+    const auto seat = metric::seatFor(type);
     switch (type) {
-    case Tool::Bed:
-        m.box({0, .195f, 0}, {1.93f, .25f, .914f}, wood);
-        m.box({0, .32f, 0}, {1.944f, .092f, .94f}, oak);
-        m.box({-.899f, .487f, 0}, {.12f, .89f, .97f}, oak);
-        m.box({-.89f, .883f, 0}, {.151f, .07f, .978f}, wood);
+    case Tool::Bed: {
+        // Keep the whole mattress usable inside the frame, including at the pillow end.
+        float board = size.x - metric::mattressLength;
+        float head = -metric::mattressLength * .5f;
+        m.box({0, .16f, 0}, {1.93f, .32f, .914f}, wood);
+        m.box({0, .32f, 0}, {size.x, .092f, .94f}, oak);
+        m.box({head, size.y * .5f, 0}, {board * .8f, size.y, size.z}, oak);
+        m.box({head, size.y - .035f, 0}, {board, .07f, size.z}, wood);
         m.surface = Surface::Cloth;
-        m.softBox({0, .442f, 0}, {1.758f, .176f, .886f}, cream, .048f);
-        m.puff({-.608f, .56f, 0}, {.204f, .116f, .367f}, white, 10);
+        m.softBox({board * .5f, metric::mattressTop - .088f, 0}, {metric::mattressLength, .176f, .90f}, cream,
+                  .048f);
+        m.puff({metric::sleepingCrownX + .16f, metric::mattressTop + .028f, 0}, {.20f, .072f, .33f}, white, 10);
         m.softBox({.268f, .486f, 0}, {1.278f, .157f, .932f}, teal, .051f);
         for (int j = 0; j < 5; ++j)
             m.softBox({-.103f + .228f * j, .561f, 0}, {.219f, .027f, .866f},
@@ -605,6 +619,7 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         for (float x : {.568f, .674f})
             m.box({x, .53f, 0}, {.046f, .084f, .939f}, cream);
         break;
+    }
     case Tool::Fridge: {
         m.box({0, .092f, 0}, {.694f, .164f, .65f}, ink);
         m.coated(Surface::Clearcoat).softBox({0, .908f, -.039f}, {.816f, 1.57f, .714f}, rgb(0x78b8ab), .045f);
@@ -626,9 +641,9 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
     }
     case Tool::Shower:
         m.surface = Surface::Ceramic;
-        m.softBox({0, .096f, 0}, {.967f, .183f, .967f}, cream, .038f);
-        m.box({0, .186f, 0}, {.839f, .012f, .839f}, rgb(0xbde1df));
-        m.coated(Surface::Tile).box({0, 1.165f, -.433f}, {.943f, 2.13f, .055f}, rgb(0x66b3ba));
+        m.softBox({0, metric::showerTray * .5f, 0}, {.967f, metric::showerTray, .967f}, cream, .024f);
+        m.box({0, metric::showerTray - .005f, 0}, {.839f, .012f, .839f}, rgb(0xbde1df));
+        m.coated(Surface::Tile).box({0, 1.155f, -.433f}, {.943f, 2.15f, .055f}, rgb(0x66b3ba));
         m.surface = Surface::Metal;
         for (float x : {-.457f, .457f}) {
             m.box({x, 1.155f, .42f}, {.04f, 2.154f, .039f}, cream);
@@ -649,68 +664,70 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
     case Tool::Sofa:
         for (float x : {-.79f, .79f})
             for (float z : {-.31f, .31f})
-                m.stem({x * 1.05f, .01f, z * 1.1f}, {x, .217f, z}, .039f, wood, 1.5f);
-        m.softBox({0, .192f, 0}, {1.85f, .11f, .80f}, oak, .025f);
+                m.stem({x, 0, z}, {x, .16f, z}, .039f, wood, 1.5f);
+        m.softBox({0, .154f, 0}, {1.85f, .09f, .80f}, oak, .025f);
         m.surface = Surface::Cloth;
-        m.softBox({0, .282f, 0}, {1.924f, .15f, .864f}, coral * .86f, .047f);
+        m.softBox({0, .222f, 0}, {1.924f, .15f, .864f}, coral * .86f, .047f);
         for (float side : {-1.f, 1.f}) {
-            m.softBox({side * .411f, .647f, -.327f}, {.814f, .614f, .257f}, coral, .092f);
-            m.softBox({side * .406f, .408f, .084f}, {.798f, .154f, .668f}, rgb(0xf2977f), .062f);
-            m.softBox({side * .886f, .48f, 0}, {.172f, .457f, .883f}, coral, .066f);
-            m.stem({side * .06f, .419f, .419f}, {side * .751f, .419f, .419f}, .006f, cream);
-            m.local({side * .576f, .682f, -.033f}, tilt(-side * .32f))
+            m.softBox({side * .411f, size.y - .29f, -.327f}, {.814f, .58f, .257f}, coral, .092f);
+            m.softBox({side * .406f, seat.height - .077f, .084f}, {.798f, .154f, .668f}, rgb(0xf2977f), .062f);
+            m.softBox({side * .886f, .43f, 0}, {.172f, .457f, .883f}, coral, .066f);
+            m.stem({side * .06f, seat.height - .06f, .419f}, {side * .751f, seat.height - .06f, .419f}, .006f,
+                   cream);
+            m.local({side * .576f, seat.height + .18f, -.033f}, tilt(-side * .32f))
                 .puff({}, {.181f, .191f, .132f}, side > 0 ? gold : cream);
         }
         break;
     case Tool::Desk:
         for (float x : {-.387f, .387f})
-            m.box({x, .345f, -.1f}, {.072f, .689f, .583f}, wood);
-        m.softBox({0, .69f, -.1f}, {.97f, .09f, .691f}, oak, .022f);
+            m.box({x, .35f, -.15f}, {.072f, .70f, .583f}, wood);
+        m.softBox({0, metric::deskTop - .025f, -.15f}, {.97f, .05f, .67f}, oak, .016f);
         m.box({0, .767f, -.078f}, {.374f, .052f, .202f}, ink);
         m.box({0, .873f, -.19f}, {.064f, .246f, .058f}, ink);
-        m.coated(Surface::Metal).softBox({0, 1.097f, -.19f}, {.628f, .399f, .055f}, ink, .022f);
+        m.coated(Surface::Metal).softBox({0, size.y - .20f, -.19f}, {.628f, .40f, .055f}, ink, .022f);
         m.coated(Surface::Emissive).box({0, 1.114f, -.158f}, {.568f, .311f, .006f}, sky);
         m.box({0, .748f, .131f}, {.438f, .033f, .13f}, cream);
         for (int i = 0; i < 10; ++i)
             for (int j = 0; j < 3; ++j)
                 m.box({-.18f + .04f * i, .767f, .091f + .04f * j}, {.034f, .01f, .031f},
                       i == 9 ? coral : white);
-        m.ring({0, 0, .331f}, .121f, .121f, wood, 8, .372f);
-        m.coated(Surface::Cloth).ring({0, .373f, .331f}, .159f, .159f, teal, 8, .091f);
+        m.ring({0, 0, seat.z}, .11f, .11f, wood, 8, seat.height - .08f);
+        m.coated(Surface::Cloth).ring({0, seat.height - .08f, seat.z}, .145f, .145f, teal, 12, .08f);
         break;
     case Tool::Plant:
-        plant(m);
+        plant(m, size.y);
         break;
     case Tool::Toilet:
         m.surface = Surface::Ceramic;
-        m.ring({}, .173f, .23f, cream, 14, .31f);
-        m.puff({0, .327f, .02f}, {.276f, .16f, .338f}, white, 14, 6);
-        m.ring({0, .439f, .02f}, .281f, .344f, cream, 16, .055f);
-        m.ring({0, .497f, .043f}, .193f, .236f, sky, 16);
-        m.softBox({0, .613f, -.338f}, {.54f, .582f, .216f}, white, .041f);
-        m.box({0, .895f, -.338f}, {.567f, .052f, .249f}, cream);
-        m.coated(Surface::Metal).box({.166f, .786f, -.22f}, {.126f, .045f, .051f}, teal);
+        m.ring({}, .14f, .19f, cream, 14, .26f);
+        m.puff({0, seat.height - .136f, seat.z}, {.195f, .13f, .26f}, white, 14, 6);
+        m.ring({0, seat.height - .044f, seat.z}, .20f, .27f, cream, 16, .044f);
+        m.ring({0, seat.height + .001f, seat.z}, .14f, .19f, sky, 16);
+        m.softBox({0, .54f, -.25f}, {.43f, .49f, .18f}, white, .041f);
+        m.box({0, size.y - .022f, -.25f}, {size.x, .044f, .22f}, cream);
+        m.coated(Surface::Metal).box({.13f, .69f, -.145f}, {.10f, .035f, .04f}, teal);
         break;
     case Tool::Chair:
     case Tool::Table: {
         bool chair = type == Tool::Chair;
-        float h = chair ? .408f : .701f, w = chair ? .554f : 1.881f, d = chair ? .542f : .862f;
+        float h = chair ? seat.height - .075f : metric::tableTop - .03f;
+        float w = size.x, d = size.z;
         for (float s : {-1.f, 1.f})
             for (float t : {-1.f, 1.f})
                 m.box({s * w * .401f, h * .5f, t * d * .395f}, {.071f, h, .075f}, wood);
-        m.softBox({0, h, 0}, {w, .09f, d}, oak, .026f);
+        m.softBox({0, h, 0}, {w, .06f, d}, oak, .018f);
         for (float z : {-.36f, .36f})
             m.box({0, h - .072f, z * d}, {w * .79f, .089f, .041f}, wood);
 
         if (chair) {
-            m.coated(Surface::Cloth).softBox({0, h + .057f, 0}, {w, .075f, d}, teal, .035f);
-            m.box({0, h + .336f, -.244f}, {w, .614f, .064f}, wood);
-            m.coated(Surface::Cloth).box({0, h + .394f, -.202f}, {.44f, .374f, .067f}, teal);
+            m.coated(Surface::Cloth).softBox({0, seat.height - .025f, 0}, {w, .05f, d}, teal, .018f);
+            m.box({0, (size.y + h) * .5f, -.224f}, {w, size.y - h, .062f}, wood);
+            m.coated(Surface::Cloth).box({0, size.y - .205f, -.19f}, {.44f, .374f, .067f}, teal);
         } else {
-            m.coated(Surface::Cloth).box({0, h + .048f, 0}, {.413f, .013f, d + .025f}, coral);
-            plant(m.local({0, h + .066f, 0}), .36f);
+            m.coated(Surface::Cloth).box({0, metric::tableTop + .003f, 0}, {.413f, .006f, d}, coral);
+            plant(m.local({0, metric::tableTop + .006f, 0}), size.y - metric::tableTop - .006f);
             for (float x : {-.569f, .569f})
-                m.coated(Surface::Ceramic).ring({x, h + .05f, 0}, .222f, .214f, cream, 14, .026f);
+                m.coated(Surface::Ceramic).ring({x, metric::tableTop, 0}, .135f, .135f, cream, 20, .018f);
         }
         break;
     }
@@ -746,9 +763,10 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
     case Tool::Sink:
     case Tool::Dresser: {
         float w = type == Tool::Dresser ? 1.896f : .942f;
-        m.box({0, .438f, 0}, {w, .862f, .754f}, wood);
+        m.box({0, .428f, 0}, {w, .856f, .754f}, wood);
         m.coated(type == Tool::Dresser ? Surface::Oak : Surface::Terrazzo)
-            .softBox({0, .893f, 0}, {w + .039f, .09f, .842f}, type == Tool::Dresser ? oak : cream, .021f);
+            .softBox({0, metric::worktop - .025f, 0}, {w + .039f, .05f, .842f},
+                     type == Tool::Dresser ? oak : cream, .014f);
         for (int i = 0; i < 3; ++i) {
             m.coated(Surface::Oak)
                 .softBox({0, .186f + .254f * i, .389f}, {w - .075f, .232f, .05f},
@@ -757,13 +775,13 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         }
         if (type == Tool::Sink) {
             m.surface = Surface::Ceramic;
-            m.ring({0, .937f, 0}, .379f, .284f, white, 16, .068f);
-            m.ring({0, 1.007f, 0}, .31f, .222f, sky, 16);
+            m.ring({0, metric::worktop, 0}, .379f, .284f, white, 16, .018f);
+            m.ring({0, metric::worktop + .019f, 0}, .31f, .222f, sky, 16);
             m.surface = Surface::Metal;
-            m.box({0, 1.069f, -.321f}, {.053f, .265f, .056f}, ink);
-            m.box({0, 1.194f, -.213f}, {.053f, .058f, .253f}, ink);
+            m.box({0, (size.y + metric::worktop) * .5f, -.321f}, {.045f, size.y - metric::worktop, .056f}, ink);
+            m.box({0, size.y - .022f, -.213f}, {.045f, .044f, .253f}, ink);
         }
-        if (type == Tool::Dresser) plant(m.local({.612f, .936f, 0}), .506f);
+        if (type == Tool::Dresser) plant(m.local({.612f, metric::worktop, 0}), size.y - metric::worktop);
         break;
     }
     case Tool::Tree:
@@ -796,7 +814,6 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
         low = glm::min(low, local);
         high = glm::max(high, local);
     }
-    const auto size = objectSize(type);
     V scale = V{size.x, size.y, size.z} / (high - low);
     V center = (high + low) * .5f;
     center.y = low.y;
@@ -810,7 +827,7 @@ void furniture(Mesh m, Tool type, bool occupied = false) {
 
 Mesh atObject(Mesh m, const Object& item) {
     Cell center = centerOf(item);
-    return m.local({center.x, .012f, center.z}, yaw(rotationRadians(item.rotation)));
+    return m.local({center.x, metric::floorY, center.z}, yaw(rotationRadians(item.rotation)));
 }
 
 void snores(Mesh m, V head, float angle, float time) {
@@ -840,21 +857,18 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
     case Tool::Chair:
     case Tool::Toilet:
     case Tool::Sofa:
-        if (!custom)
-            resident(model.local({0, g.person.female ? -.311f : -.364f, .053f}), g.person, time, false,
-                     item.type);
-        break;
     case Tool::Desk:
         if (!custom)
-            resident(model.local({0, g.person.female ? -.296f : -.351f, .332f}, yaw(pi)), g.person, time, false,
-                     item.type);
+            resident(model.local({0, 0, metric::seatFor(item.type).z}, yaw(item.type == Tool::Desk ? pi : 0)),
+                     g.person, time, false, item.type);
         break;
     case Tool::Bed: {
         // In bed space the pillow is at -X. Map the resident's local +Z to world up.
         glm::mat3 lying{{0, 0, -1}, {-1, 0, 0}, up};
-        if (!custom)
-            resident(model.local({g.person.female ? .879f : .964f, .764f, 0}, lying), g.person, time, false,
-                     item.type);
+        if (!custom) {
+            float feet = metric::sleepingCrownX + metric::residentHeight(g.person.female);
+            resident(model.local({feet, metric::sleepingBackY, 0}, lying), g.person, time, false, item.type);
+        }
         float breath = .013f * std::sin(time * 2.6f);
         model.surface = Surface::Cloth;
         model.softBox({.318f, .705f + breath, 0}, {1.249f, .354f, .886f}, teal, .11f);
@@ -865,7 +879,7 @@ void performActivity(Mesh m, Mesh standing, const Object& item, const Resident& 
         break;
     }
     case Tool::Shower:
-        if (!custom) resident(model.local({0, .199f, .042f}), g.person, time, false, item.type);
+        if (!custom) resident(model.local({0, metric::showerTray, 0}), g.person, time, false, item.type);
         for (int i = 0; i < 14; ++i) {
             float phase = std::fmod(time * .55f + i * .351f, 1.f);
             float azimuth = 2.4f * i + phase;
@@ -905,8 +919,10 @@ constexpr V grounds[]{rgb(0x75ba69), rgb(0xf8d797), rgb(0xc5805b), rgb(0xb3b3b8)
 constexpr Surface finishSurfaces[]{Surface::Floor, Surface::Floor, Surface::Tile, Surface::Tile};
 constexpr Surface groundSurfaces[]{Surface::Turf, Surface::Sand, Surface::Brick, Surface::Paving};
 
-constexpr float cutHeight = .213f, halfWallHeight = 1.054f, wallHeight = 2.404f;
-constexpr float trimDepth = .172f, windowJamb = .076f, doorJamb = .083f;
+using metric::cutHeight;
+using metric::halfWallHeight;
+using metric::wallHeight;
+constexpr float trimDepth = .172f, windowJamb = .076f, doorJamb = (1 - metric::doorWidth) * .5f;
 
 struct WallEnd {
     struct Side {
@@ -1019,7 +1035,10 @@ void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float h
     }
     world.surface = m.surface = Surface::Painted;
     if (low) {
-        wallBand(world, a, b, height, .044f, .163f, type == Tool::Window ? sky : finish ? plaster : trim);
+        wallBand(world, a, b, height, metric::cutTrimHeight, .163f,
+                 type == Tool::Window ? sky
+                 : finish             ? plaster
+                                      : trim);
         return;
     }
     if (type == Tool::Window) {
@@ -1035,10 +1054,13 @@ void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float h
         m.box({0, .805f, 0}, {.966f, .082f, .267f}, cream);
     }
     if (type == Tool::Door) {
-        wallBand(world.coated(Surface::Plaster), a, b, 2.237f, .34f, .125f, plaster);
-        jambs(world, doorJamb, 1.047f, 2.094f, .164f, trim);
-        wallBand(world.coated(Surface::Oak), a, b, 2.091f, .102f, .192f, wood);
-        m.softBox({0, 1.032f, 0}, {.835f, 2.024f, .075f}, teal, .015f);
+        constexpr float lintel = metric::doorHeight + .051f;
+        wallBand(world.coated(Surface::Plaster), a, b, (height + lintel) * .5f, height - lintel, .125f,
+                 plaster);
+        jambs(world, doorJamb, lintel * .5f, lintel, .164f, trim);
+        wallBand(world.coated(Surface::Oak), a, b, lintel, .102f, .192f, wood);
+        m.softBox({0, (metric::doorHeight + .02f) * .5f, 0},
+                  {metric::doorWidth, metric::doorHeight - .02f, .075f}, teal, .015f);
         for (float z : {-.05f, .05f})
             for (float x : {-.16f, .16f})
                 m.softBox({x, .53f, z}, {.285f, .69f, .032f}, teal * .89f, .012f);
@@ -1046,7 +1068,7 @@ void wall(Mesh world, const WallEnd& a, const WallEnd& b, const Wall& w, float h
         for (float z : {-.083f, .083f})
             m.coated(Surface::Metal).puff({.261f, .92f, z}, V(.06f), gold);
     }
-    wallBand(world, a, b, height, .093f, trimDepth, trim);
+    wallBand(world, a, b, height, metric::trimHeight, trimDepth, trim);
 }
 
 void drawWalls(Mesh m, const House& house, const SceneOptions& view, bool night) {
@@ -1065,7 +1087,8 @@ void drawWalls(Mesh m, const House& house, const SceneOptions& view, bool night)
         for (int j = 0; j < 4; ++j) {
             float x = -.375f + .25f * j;
             frame.coated(Surface::Oak).box({x, .412f, .04f}, {.16f, .824f, .082f}, paints[w.finish]);
-            frame.coated(Surface::Painted).box({x, .832f, .04f}, {.178f, .047f, .107f}, cream);
+            frame.coated(Surface::Painted)
+                .box({x, metric::fenceHeight - .0235f, .04f}, {.178f, .047f, .107f}, cream);
         }
         if (w.length != 1.f) reshape(frame, first, {w.length, 1, 1});
     }
@@ -1120,22 +1143,29 @@ struct Scatter {
     }
 };
 
+constexpr float broadleafHeight = 3.42f;
 // Nested layers share cluster centers between distance levels, as in NPR's BakedFoliage.
-void tree(Mesh m, const Palette& p, float k, bool pine) {
+void tree(Mesh m, const Palette& p, float k, bool pine, float crownRadius = 0) {
     auto bark = m.coated(Surface::Bark);
-    bark.ring({0, -.04f, 0}, .17f * k, .17f * k, wood * .83f, 10, 2.46f * k, .36f);
+    bark.ring({0, crownRadius ? 0.f : -.04f, 0}, .17f * k, .17f * k, wood * .83f, 10, 2.46f * k, .36f);
     for (int i = 0; i < 5; i++) {
         float a = i * 2.4f;
         bark.stem(V(0, .81f + .18f * i, 0) * k, V(.65f * std::sin(a), 1.72f + i * .18f, .65f * std::cos(a)) * k,
                   .091f * k, wood * .81f, .34f);
     }
+    // Include the shader-expanded leaf radius in the planted tree's bounds.
+    constexpr float maxSpread = 1.28f, maxDiameter = .69f + .14f;
+    const float canopy = crownRadius ? crownRadius / (maxSpread + maxDiameter * .5f) : k;
     auto card = [&](V center, float diameter, float tint, int tier) {
         V normal = glm::normalize(V(center.x, .65f + (center.y - 2.f) * .63f, center.z));
         V pigment = pine ? glm::mix(rgb(0x1b6460), rgb(0x75b571), tint) : glm::mix(p.leaf, p.crown, tint);
-        auto v = m.vertex(center * k, pigment, normal);
+        center *= V(canopy, k, canopy);
+        diameter *= canopy;
+        if (crownRadius) center.y = std::min(center.y, broadleafHeight * k - diameter * .5f);
+        auto v = m.vertex(center, pigment, normal);
         v.surface = Surface::Leaves;
         // The shader expands the center to a camera-facing quad. Pack the level in the integer part.
-        v.texture = -(tier * 8.f + diameter * k);
+        v.texture = -(tier * 8.f + diameter);
         for (glm::vec2 uv :
              {glm::vec2(-.5f, -.5f), {.5f, -.5f}, {.5f, .5f}, {.5f, .5f}, {-.5f, .5f}, {-.5f, -.5f}}) {
             v.uv = uv;
@@ -1153,8 +1183,9 @@ void tree(Mesh m, const Palette& p, float k, bool pine) {
     }
     for (int i = 0; i < 64; i++) {
         float t = std::fmod(.5f + .5698403f * i, 1.f), a = 2 * pi * (.21f + .7548777f * i);
-        float spread = pine ? 1.25f * (1.f - t) + .12f : 1.28f * std::sqrt(1.f - (2 * t - 1) * (2 * t - 1));
-        card({spread * std::cos(a), pine ? 1.21f + 2.72f * t : 1.27f + 2.15f * t, spread * std::sin(a)},
+        float spread = pine ? 1.25f * (1.f - t) + .12f : maxSpread * std::sqrt(1.f - (2 * t - 1) * (2 * t - 1));
+        float y = pine ? 1.21f + 2.72f * t : glm::mix(1.27f, broadleafHeight, t);
+        card({spread * std::cos(a), y, spread * std::sin(a)},
              .69f + .14f * std::sin(i * 2.71f), glm::clamp(.16f + .79f * t + .14f * std::sin(a), 0.f, 1.f),
              i < 16 ? 1 : 0);
     }
@@ -1211,7 +1242,7 @@ void meadow(Mesh m, const Game& game, V color, int blades, const std::vector<Flo
             if (!border && rng.unit() > drift * .62f) continue;
             for (int i = 0; i < blades; i++) {
                 const V root = center + V{.045f * (rng.unit() * 2 - 1), 0, .045f * (rng.unit() * 2 - 1)};
-                float h = (.7f + .4f * rng.unit()) * (border ? .20f : .105f);
+                float h = (.7f + .4f * rng.unit()) * (border ? .14f : .065f);
                 float seed = rng.unit();
                 for (glm::vec2 uv : {glm::vec2(-1, 0), {1, 0}, {0, 1}})
                     m.out.push_back({root, {h, 1, 0}, {color, 1}, uv, -seed, Surface::Grass});
@@ -1237,27 +1268,31 @@ void cottage(Mesh m, V roof, bool night) {
     Mesh shade = m;
     shade.alpha = .23f;
     shade.tile({.81f, -.032f, -.72f}, 5.37f, 4.77f, ink);
-    m.coated(Surface::Plaster).box({0, 1.087f, 0}, {4.5f, 2.25f, 3.85f}, cream);
     m.coated(Surface::Brick).box({0, .19f, 0}, {4.55f, .407f, 3.94f}, wood);
-    const Mesh trim = m.coated(Surface::Painted), glazing = m.coated(Surface::Clearcoat);
+    constexpr float step = .16f;
+    m.box({0, step * .5f, 2.297f}, {1.409f, step, .673f}, oak);
+    // The porch is the floor datum for the neighbouring houses.
+    Mesh house = m.local({0, step, 0});
+    house.coated(Surface::Plaster).box({0, wallHeight * .5f, 0}, {4.5f, wallHeight, 3.85f}, cream);
+    Mesh attic = house.local({0, wallHeight, 0});
+    const Mesh trim = house.coated(Surface::Painted), glazing = house.coated(Surface::Clearcoat);
     for (float side : {-1.f, 1.f}) {
-        m.coated(Surface::Plaster)
-            .tri({-2.25f, 2.208f, 1.924f * side}, {2.25f, 2.208f, 1.924f * side}, {0, 3.786f, 1.924f * side},
+        attic.coated(Surface::Plaster)
+            .tri({-2.25f, 0, 1.924f * side}, {2.25f, 0, 1.924f * side}, {0, 1.578f, 1.924f * side},
                  cream, {0, 0, side});
-        shingled(m.local({side * 1.28f, 2.9f, 0}, tilt(-side * .606f)), side, {3.28f, .21f, 4.391f}, roof);
-        m.coated(Surface::Oak).box({side * 1.363f, .796f, 2.113f}, {1.142f, .127f, .303f}, oak);
-        m.box({side * 1.363f, 1.35f, 1.971f}, {1.061f, 1.034f, .135f}, wood);
+        shingled(attic.local({side * 1.28f, .692f, 0}, tilt(-side * .606f)), side, {3.28f, .21f, 4.391f}, roof);
+        house.coated(Surface::Oak).box({side * 1.363f, .796f, 2.113f}, {1.142f, .127f, .303f}, oak);
+        house.box({side * 1.363f, 1.35f, 1.971f}, {1.061f, 1.034f, .135f}, wood);
         glazing.box({side * 1.363f, 1.35f, 2.044f}, {.886f, .872f, .063f}, pane);
         trim.box({side * 1.363f, 1.35f, 2.099f}, {.062f, .966f, .052f}, cream);
         trim.box({side * 1.363f, 1.35f, 2.093f}, {1, .07f, .055f}, cream);
         glazing.box({side * 2.258f, 1.35f, 0}, {.094f, .925f, 1.01f}, pane);
     }
-    m.coated(Surface::Terracotta).box({0, 3.83f, 0}, {.281f, .193f, 4.46f}, roof * .9f);
-    trim.box({0, .953f, 1.997f}, {.961f, 1.954f, .159f}, roof);
+    attic.coated(Surface::Terracotta).box({0, 1.622f, 0}, {.281f, .193f, 4.46f}, roof * .9f);
+    trim.box({0, metric::doorHeight * .5f, 1.997f}, {metric::doorWidth, metric::doorHeight, .159f}, roof);
     glazing.box({0, 1.536f, 2.103f}, {.547f, .527f, .055f}, pane);
-    m.box({0, .074f, 2.297f}, {1.409f, .204f, .673f}, oak);
-    m.coated(Surface::Brick).box({1.38f, 3.175f, -.818f}, {.591f, 1.435f, .631f}, wood);
-    m.coated(Surface::Paving).box({1.38f, 3.866f, -.818f}, {.689f, .241f, .722f}, cream);
+    attic.coated(Surface::Brick).box({1.38f, .967f, -.818f}, {.591f, 1.435f, .631f}, wood);
+    attic.coated(Surface::Paving).box({1.38f, 1.658f, -.818f}, {.689f, .241f, .722f}, cream);
 }
 
 void waterfront(Mesh m, float n, bool river, float time, Scatter rng) {
@@ -1325,20 +1360,23 @@ void neighborhood(Mesh m, const Game& game, float time, bool night, int blades,
     }
 
     // Corner lot, two quiet streets with inset curbs and a zebra crossing.
+    constexpr float lane = 2.8f, sidewalk = 1.2f;
+    const float streetCenter = n + lane + sidewalk;
     for (int j = 0; j < 2; ++j) {
-        Mesh street = m.local(j ? V{n + 4, 0, n * .5f} : V{n * .5f, 0, n + 4}, yaw(j ? pi * .5f : 0.f));
-        const float length = j ? 104.f : n + 13.f;
-        street.coated(Surface::Paving).tile({0, -.042f, 0}, length, 7.18f, rgb(0xe0d1bf));
-        street.coated(Surface::Asphalt).tile({0, -.033f + j * .003f, 0}, length, 4.719f, rgb(0x717986));
+        Mesh street =
+            m.local(j ? V{streetCenter, 0, n * .5f} : V{n * .5f, 0, streetCenter}, yaw(j ? pi * .5f : 0.f));
+        const float length = j ? 104.f : n + 2 * (lane + sidewalk);
+        street.coated(Surface::Paving).tile({0, -.042f, 0}, length, 2 * (lane + sidewalk), rgb(0xe0d1bf));
+        street.coated(Surface::Asphalt).tile({0, -.033f + j * .003f, 0}, length, 2 * lane, rgb(0x717986));
         for (float side : {-1.f, 1.f})
-            street.tile({0, -.025f, side * 2.35f}, length, .131f, cream);
-        for (float x = -n * .5f - 5; x <= n * .5f + 1; x += 2.179f)
+            street.tile({0, -.025f, side * (lane - .06f)}, length, .12f, cream);
+        for (float x = -n * .5f - 3; x <= n * .5f; x += 2.179f)
             street.tile({x, -.022f, 0}, 1.087f, .094f, cream);
     }
     // Keep the junction clear of the overlapping road markings.
-    m.coated(Surface::Asphalt).tile({n + 4, -.023f, n + 4}, 4.704f, 4.926f, rgb(0x717986));
-    for (int j = -3; j <= 3; ++j)
-        m.tile({n - .206f, -.018f, n + 4 + .57f * j}, 1.427f, .273f, white);
+    m.coated(Surface::Asphalt).tile({streetCenter, -.023f, streetCenter}, 2 * lane, 2 * lane, rgb(0x717986));
+    for (int j = -4; j <= 4; ++j)
+        m.tile({n, -.018f, streetCenter + .57f * j}, 1.6f, .28f, white);
 
     if (game.world != 1) waterfront(m, n, game.world == 2, time, rng);
     for (int i = 0; i < 5; ++i) {
@@ -1431,7 +1469,7 @@ void roof(Mesh m, const Game& game) {
     auto gable = [&](float x, float z, float width, float depth) {
         V color = districts[game.world].roof;
         float half = width * .5f, rise = std::min(half * .54f, 2.4f), slope = std::atan2(rise, half);
-        Mesh cap = m.local({x + half, 2.414f, z + depth * .5f});
+        Mesh cap = m.local({x + half, wallHeight + .01f, z + depth * .5f});
         for (float s : {-1.f, 1.f}) {
             float end = depth * .5f * s;
             cap.coated(Surface::Plaster).tri({-half, 0, end}, {half, 0, end}, {0, rise, end}, cream, {0, 0, s});
@@ -1559,9 +1597,10 @@ void lot(Mesh m, const Game& g, const SceneOptions& view, bool night, const std:
         if (item.type == Tool::Shower && !view.building)
             for (int i = 0; i < g.count(); ++i)
                 if (g.activeObject(i) == &item) occupied = true;
-        if (item.type == Tool::Tree)
-            tree(model, districts[g.world], .86f, false);
-        else
+        if (item.type == Tool::Tree) {
+            const auto size = objectSize(item.type);
+            tree(model, districts[g.world], size.y / broadleafHeight, false, size.x * .5f);
+        } else
             furniture(model, item.type, occupied);
     }
 }
@@ -1655,10 +1694,11 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
                 cursor.panel({0, 1.206f, z}, {edge.length * .5f, 0, 0}, {0, 1.198f, 0}, paints[finish]);
         }
         if (edge.type == Tool::Door || edge.type == Tool::Window) {
-            float h = edge.type == Tool::Window ? .524f : 1.02f;
+            const bool window = edge.type == Tool::Window;
+            const float h = window ? .524f : metric::doorHeight * .5f;
+            const float halfWidth = window ? .418f : metric::doorWidth * .5f;
             for (float z : {-.132f, .132f})
-                cursor.panel({0, edge.type == Tool::Window ? 1.32f : 1.034f, z}, {.418f, 0, 0}, {0, h, 0},
-                             color);
+                cursor.panel({0, window ? 1.32f : h, z}, {halfWidth, 0, 0}, {0, h, 0}, color);
         }
     }
     if (isFurniture(tool)) {
@@ -1929,7 +1969,7 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
         if (r.working()) continue;
         bool selected = i == game.selected();
         bool custom = view.imported(i, game.selected());
-        Mesh actor = m.local({float(r.x), .042f, float(r.z)}, yaw(r.yaw));
+        Mesh actor = m.local({float(r.x), metric::floorY, float(r.z)}, yaw(r.yaw));
         const auto* active = view.building ? nullptr : game.activeObject(i);
         if (active)
             performActivity(m, actor, *active, r, view, custom);
@@ -1940,10 +1980,9 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
         if (active) {
             Mesh item = atObject(m, *active);
             if (active->type == Tool::Bed) marker = item.origin + item.axes * V{-.634f, -.861f, 0};
-            if (active->type == Tool::Chair || active->type == Tool::Desk || active->type == Tool::Toilet ||
-                active->type == Tool::Sofa)
-                marker = item.origin + item.axes * V{0, -.304f, active->type == Tool::Desk ? .332f : .053f};
-            if (active->type == Tool::Shower) marker = item.origin + up * .191f;
+            if (auto seat = metric::seatFor(active->type); seat.height)
+                marker = item.origin + item.axes * V{0, seat.height - .80f, seat.z};
+            if (active->type == Tool::Shower) marker = item.origin + up * metric::showerTray;
         }
         if (!view.building) feedback({vertices}, marker, view, selected, r.socializing());
     }

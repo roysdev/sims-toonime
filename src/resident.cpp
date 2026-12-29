@@ -1,5 +1,6 @@
 #include "resident.hpp"
 #include "layout.hpp"
+#include "measurements.hpp"
 #include <type_traits>
 
 #include <algorithm>
@@ -116,6 +117,7 @@ struct Rig {
     std::vector<unsigned char> pixels;
     int width{}, height{};
     float headSize{};
+    float soleY{}, pelvisY{}, worldScale{};
     PortraitAtlas texture() const { return {pixels, width, height}; }
     void read(const tinygltf::Model& model, int slot, Renderer& renderer) {
         const auto& skin = model.skins.at(0);
@@ -188,7 +190,8 @@ struct Rig {
         if (duration <= 0) throw std::runtime_error("Empty walk");
         const auto& mesh = model.meshes.at(0);
         int atlas = -1;
-        float top = 0;
+        float top = pivot.y;
+        soleY = pelvisY = bones[id("pelvis")].bind[3].y;
         for (const auto& p : mesh.primitives) {
             const auto& material = model.materials.at(p.material).pbrMetallicRoughness;
             int source = model.textures.at(material.baseColorTexture.index).source;
@@ -211,6 +214,7 @@ struct Rig {
                        {uv.channel(i, 0), uv.channel(i, 1)},
                        float(slot)};
                 top = std::max(top, a.v.pos.y);
+                soleY = std::min(soleY, a.v.pos.y);
                 for (int k = 0; k < 4; ++k) {
                     a.joints[k] = j.type == 5121 ? j.at(i)[k] : valueAt<uint16_t>(j.at(i) + k * 2);
                     if (a.joints[k] >= int(bones.size())) throw std::runtime_error("Missing joint");
@@ -233,7 +237,8 @@ struct Rig {
         width = image.width;
         height = image.height;
         headSize = top - pivot.y;
-        if (!(headSize > 0) || !std::isfinite(headSize) || image.bits != 8 || image.component != 4 ||
+        if (!(headSize > 0 && soleY < pelvisY && pelvisY < pivot.y) || !std::isfinite(top - soleY) ||
+            image.bits != 8 || image.component != 4 ||
             width < 1 || height < 1 ||
             image.image.size() != size_t(width) * height * 4)
             throw std::runtime_error("Invalid Meshy texture or scale");
@@ -241,6 +246,9 @@ struct Rig {
         // from similarly colored eyes and clothing, independent of the current pose.
         const PortraitAtlas atlasView{image.image, width, height};
         const bool flor = slot == 5;
+        // Calibrate once from the unmodified bind pose. Hair, gait and seated poses
+        // must never change the scale of the body or its joint translations.
+        worldScale = metric::residentHeight(flor) / (top - soleY);
         for (auto& point : points) {
             auto& v = point.v;
             const V q = point.local = (v.pos - pivot) / headSize;
@@ -297,7 +305,10 @@ struct Rig {
         std::vector<M> delta(bones.size(), M(1));
         if (reference) return delta;
         float phase = std::fmod(seconds * 1.85f, duration);
-        const bool seat = use == Tool::Sofa || use == Tool::Chair || use == Tool::Toilet || use == Tool::Desk;
+        const auto support = metric::seatFor(use);
+        const bool seat = support.height > 0;
+        // The fitted pelvis joint is 14 cm above the seated garment.
+        const float seatedPelvis = support.height + .14f;
         const bool reach =
             use == Tool::Fridge || use == Tool::Sink || use == Tool::Counter || use == Tool::Bookcase;
         for (size_t i = 0; i < bones.size(); i++) {
@@ -317,23 +328,41 @@ struct Rig {
             const V x(1, 0, 0), y(0, 1, 0);
             M turn(1);
             // Aim the anatomical axis in world space, keeping each mannequin joint's local basis.
-            auto aim = [&](const char* next, V direction) {
+            auto joint = [&](const char* next) {
                 auto child = std::find_if(bones.begin(), bones.end(), [&](auto& a) { return a.name == next; });
-                auto v = glm::normalize(V(child->bind[3]) - pivot);
+                return V(child->bind[3]);
+            };
+            auto aim = [&](const char* next, V direction) {
+                auto v = glm::normalize(joint(next) - pivot);
                 auto goal = glm::transpose(glm::mat3(parent)) * glm::normalize(direction);
                 return glm::mat4_cast(glm::quat(v, goal));
             };
             if (name == "upperarm_l" || name == "upperarm_r") {
-                float lift = reach ? 1.75f : seat ? .44f : talking ? .26f : .02f;
+                float lift = use == Tool::Desk ? -.12f : reach ? 1.75f : seat ? .44f : talking ? .26f : .02f;
                 turn = aim(side > 0 ? "lowerarm_l" : "lowerarm_r",
                            {side * .24f, -1, lift + .055f * std::sin(seconds * 2.f)});
+            } else if ((name == "lowerarm_l" || name == "lowerarm_r") && use == Tool::Desk) {
+                // Aim the wrist above the keys from the actual posed elbow.
+                V elbow = V(parent * glm::vec4(pivot, 1));
+                elbow.y -= pelvisY;
+                elbow *= worldScale;
+                elbow.y += seatedPelvis;
+                V wrist{side * .13f, metric::deskTop + .048f, support.z - .16f};
+                turn = aim(side > 0 ? "hand_l" : "hand_r", wrist - elbow);
             } else if (name == "lowerarm_l" || name == "lowerarm_r") {
                 float lift = reach ? .46f : seat ? -.17f : talking ? -.6f + .65f * std::sin(seconds * 4) : -1;
                 turn = aim(side > 0 ? "hand_l" : "hand_r", {side * (seat || talking ? -.25f : .07f), lift,
                                                             reach || seat || talking ? 1.f : .22f});
-            } else if ((name == "thigh_l" || name == "thigh_r") && seat)
-                turn = aim(side > 0 ? "calf_l" : "calf_r", {side * .13f, .20f, 1});
-            else if ((name == "calf_l" || name == "calf_r") && seat)
+            } else if ((name == "thigh_l" || name == "thigh_r") && seat) {
+                // Solve the thigh pitch with a vertical shin and a flat shoe.
+                const char* knee = side > 0 ? "calf_l" : "calf_r";
+                const V calf = joint(knee), foot = joint(side > 0 ? "foot_l" : "foot_r");
+                float hip = seatedPelvis / worldScale + pivot.y - pelvisY;
+                float rise = foot.y - soleY + glm::length(calf - foot) - hip;
+                float slope = std::clamp(rise / glm::length(calf - pivot), -.95f, .95f);
+                V forward = glm::normalize(V(side * .13f, 0, 1));
+                turn = aim(knee, forward * std::sqrt(1 - slope * slope) + y * slope);
+            } else if ((name == "calf_l" || name == "calf_r") && seat)
                 turn = aim(side > 0 ? "foot_l" : "foot_r", {0, -1, .035f});
             else if (seat && (name == "foot_l" || name == "foot_r"))
                 turn = glm::mat4(glm::transpose(glm::mat3(parent)));
@@ -342,7 +371,7 @@ struct Rig {
                        glm::rotate(M(1),
                                    talking ? .104f * std::sin(seconds * 5) : .016f * std::sin(seconds * 2), x);
             else if (name == "spine_01")
-                turn = glm::rotate(M(1), .016f * std::sin(seconds * 2.4f), x);
+                turn = glm::rotate(M(1), (use == Tool::Bed ? .13f : 0.f) + .016f * std::sin(seconds * 2.4f), x);
             delta[i] = parent * glm::translate(M(1), pivot) * turn * glm::translate(M(1), -pivot);
         }
         return delta;
@@ -380,25 +409,26 @@ struct Rig {
         const auto& person = r.person;
         bool walking = r.moving() && !view.creator && !view.building;
         Tool use = item ? item->type : Tool::Count;
-        bool seated = use == Tool::Chair || use == Tool::Toilet || use == Tool::Desk || use == Tool::Sofa;
+        auto seat = metric::seatFor(use);
         auto palette = pose(time, walking, r.socializing(), use, view.creator);
         float angle = view.creator ? view.creatorYaw : r.yaw;
-        V origin = view.creator ? V(0) : V(r.x, .012f, r.z);
-        if (seated || use == Tool::Bed || use == Tool::Shower) {
+        V origin = view.creator ? V(0) : V(r.x, metric::floorY, r.z);
+        if (seat.height || use == Tool::Bed || use == Tool::Shower) {
             auto c = centerOf(*item);
-            origin = {c.x, .012f, c.z};
+            origin = {c.x, metric::floorY, c.z};
             angle = rotationRadians(item->rotation);
         }
         glm::mat3 axes(glm::rotate(M(1), angle, V(0, 1, 0)));
-        if (seated) {
-            origin += axes * V(0, .53f - bones[1].bind[3].y + .064f, use == Tool::Desk ? .33f : .04f);
+        if (seat.height) {
+            origin += axes * V(0, 0, seat.z);
             if (use == Tool::Desk) axes = axes * glm::mat3(-1, 0, 0, 0, 1, 0, 0, 0, -1);
         }
         if (use == Tool::Bed) {
-            origin += axes * V(person.female ? .875f : .95f, .735f, 0);
+            origin += axes * V(metric::sleepingCrownX + metric::residentHeight(person.female),
+                               metric::sleepingBackY, 0);
             axes = axes * glm::mat3(0, 0, -1, -1, 0, 0, 0, 1, 0);
         }
-        if (use == Tool::Shower) origin.y += .19f;
+        if (use == Tool::Shower) origin.y += metric::showerTray;
         std::vector<Vertex> posed;
         posed.reserve(points.size());
         float bodyWidth = person.build == 1 ? .90f : person.build == 2 ? 1.125f : 1;
@@ -414,6 +444,8 @@ struct Rig {
             // Meshy slots use color for the palette index and three region masks.
             v.color = {float(member), a.hairMask, stripe ? -a.jacketMask : a.jacketMask, a.cheekMask};
             v.pos = V(skinning * glm::vec4(shape(a, person), 1));
+            v.pos.y -= soleY;
+            v.pos *= worldScale;
             float width = glm::mix(bodyWidth, 1.f, glm::smoothstep(-.4f, 0.f, a.local.y));
             v.pos.x *= width;
             v.normal = glm::mat3(skinning) * v.normal;
@@ -423,7 +455,7 @@ struct Rig {
             v.pos = axes * v.pos;
             posed.push_back(v);
         }
-        if (!item && !view.creator) origin.y -= bottom;
+        if (use != Tool::Bed && !view.creator) origin.y -= bottom;
         out.reserve(out.size() + triangles.size());
         for (unsigned index : triangles) {
             auto v = posed[index];

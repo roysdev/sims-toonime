@@ -2,7 +2,9 @@
 #include "layout.hpp"
 #include "camera.hpp"
 #include "materials.hpp"
+#include "measurements.hpp"
 #include <glm/gtc/matrix_transform.hpp>
+#include <cstdio>
 #include <fstream>
 #include <algorithm>
 #ifdef _WIN32
@@ -90,6 +92,10 @@ void App::smoke(const fs::path& directory) {
             return y;
         };
         float height = crown(initial);
+        require(std::abs(height - metric::residentHeight(original.female)) < .001f);
+        auto sole = std::min_element(initial.begin(), initial.end(),
+                                     [](const Vertex& a, const Vertex& b) { return a.pos.y < b.pos.y; });
+        require(std::abs(sole->pos.y) < .001f);
         require(std::any_of(initial.begin(), initial.end(), [&](const Vertex& v) {
             return v.pos.y > height - .05f && v.surface == Surface::Hair;
         }));
@@ -487,6 +493,57 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Live && game.count() == 2);
     until = 0;
     capture("family");
+    // Compare sizes without perspective foreshortening or the live HUD.
+    {
+        Game room;
+        require(room.addResident({"Elio", false, 2, 1, 0}) && room.buy(0, 0));
+        room.member(0).person.outfit = 2;
+        room.member(0).x = 4.35;
+        room.member(1).x = 7.22;
+        room.member(0).z = room.member(1).z = 6;
+        room.house.metric = true;
+        room.house.walls = {{{2, 5}, true, Tool::Wall, 0, 3.77f},
+                            {{5.77f, 5}, true, Tool::Door},
+                            {{6.77f, 5}, true, Tool::Wall, 0, 3.23f}};
+        room.house.regions = {{{2, 5}, 8, 6, Tool::Floor, 0}};
+        room.house.objects = {
+            {{3.15f, 5.5f}, Tool::Chair}, {{4.69f, 5.5f}, Tool::Fridge}, {{7.65f, 5.5f}, Tool::Counter}};
+        SceneOptions view{.building = true,
+                          .eye = {6, 1.12f, 11},
+                          .focus = {6, .87f, 6},
+                          .cameraYaw = 0,
+                          .fullWalls = true,
+                          .hideGrid = true};
+        for (int i = 0; i < room.count(); ++i)
+            view.customModels[i] = models.available(room.member(i).person.female);
+        std::vector<Vertex> comparison;
+        drawScene(comparison, room, view);
+        models.draw(comparison, room, view);
+        const float half = 2.85f * h / w;
+        auto projection = glm::ortho(-2.85f, 2.85f, half, -half, .06f, 80.f);
+        auto camera = projection * glm::lookAt(view.eye, view.focus, glm::vec3(0, 1, 0));
+        ui.frame(w, h, {}, false);
+        ui.fill({0, ui.h - 150, ui.w, 150}, paper);
+        auto dimension = [&](float x, const char* name, float metres) {
+            auto pixel = projectPixel(camera, {x, 0, 6}, {ui.w, ui.h});
+            require(pixel.has_value());
+            char value[24];
+            std::snprintf(value, sizeof(value), "%.2f m", metres);
+            ui.text(name, pixel->x, ui.h - 98, 22, muted, Font::Bold, .5f);
+            ui.text(value, pixel->x, ui.h - 56, 37, ink, Font::Title, .5f);
+        };
+        for (const auto& item : room.house.objects)
+            dimension(centerOf(item).x, item.type == Tool::Chair ? "Chair back" : label(item.type),
+                      objectSize(item.type).y);
+        for (int i = 0; i < room.count(); ++i) {
+            const auto& r = room.member(i);
+            dimension(float(r.x), r.person.name.c_str(), metric::residentHeight(r.person.female));
+        }
+        dimension(room.house.walls[1].at.x + .5f, "Door opening", metric::doorHeight);
+        auto path = directory / "scale.png";
+        renderer.draw(comparison, ui.vertices, camera, sky, sceneLighting(room, view, camera), path.string());
+        require(std::filesystem::is_regular_file(path));
+    }
     // No orders after move-in. Both residents should leave their spawn positions.
     {
         const Game movedIn = game;
@@ -775,6 +832,28 @@ void App::smoke(const fs::path& directory) {
             frame(w, h, {}, 0);
             for (auto& v : mesh)
                 require(std::isfinite(v.pos.x + v.pos.y + v.pos.z));
+            if (models.available(female)) {
+                // Check the skinned mesh in the rotated object's frame.
+                actors.clear();
+                models.draw(actors, game, scene);
+                const Object& item = *game.activeObject();
+                auto seat = metric::seatFor(type);
+                float bottom = 100, hip = 100, head = 100, feet = -100;
+                for (const auto& v : actors) {
+                    auto local = toObjectLocal(item, {v.pos.x, v.pos.z});
+                    float y = v.pos.y - metric::floorY;
+                    bottom = std::min(bottom, y);
+                    if (std::abs(local.z - seat.z) < .12f && std::abs(local.x) < .16f) hip = std::min(hip, y);
+                    head = std::min(head, local.x);
+                    feet = std::max(feet, local.x);
+                }
+                if (type == Tool::Bed) {
+                    require(head > -.91f && feet < .99f && bottom >= metric::mattressTop - .02f);
+                } else {
+                    require(std::abs(bottom - (type == Tool::Shower ? metric::showerTray : 0.f)) < .001f);
+                    if (seat.height) require(std::abs(hip - seat.height) < .015f);
+                }
+            }
             if (type == Tool::Bed || type == Tool::Chair || type == Tool::Fridge || type == Tool::Desk) {
                 std::string name = std::string(female ? "flor-" : "elio-") + label(type);
                 capture(name.c_str());

@@ -35,3 +35,7 @@ The first texture pass made the world look too realistic. The revised [17 materi
 ### 11:27 · Codex · Resident autonomy
 
 New residents start in **Intelligent** mode. They explore, seek care, use objects and socialize. The first player order takes priority. **Basic** covers needs and **Off** waits for orders. The [AI controls](../README.md#resident-ai) apply per resident. Save version 8 preserves the mode, current action and random state. Older Auto care settings map to Basic or Off.
+
+### 11:45 · Codex · Shared measurements
+
+One world unit is one metre. The [measurement definitions](../src/measurements.hpp) set reference heights of 1.69 m and 1.81 m and share seat, mattress, counter and doorway measurements with rendering and interaction poses. Check the **Look** height and the Build preview’s width × depth × height. The [scale test](../tests/scale_tests.cpp) measures geometry alongside the household tests.

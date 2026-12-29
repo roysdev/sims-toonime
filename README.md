@@ -65,7 +65,8 @@ Build mode pauses time. Click the cottage roof for construction tools or one of 
 - Click a wall face or base to place a door or window, including on a diagonal. Openings need a wall at least one metre long. Click a tile or drag across several to lay floors, paint or build a pool.
 - The hand moves furniture and wall joints. The overlapping squares copy an item. The hammer sells furniture or removes a wall section. The double chevron folds the catalog away.
 - Furniture snaps to half tiles, or quarter tiles with F5. Mint previews show valid placements. Red previews explain what is blocking placement. Existing saves retain their original positions and angles until you edit them.
-- The placement preview shows dimensions and price. Straight wall costs $60 per metre, curved wall $90 and half wall $45. Reusing a shared wall avoids buying the same section twice. Rooms include flooring. Joined wall endpoints also fill closed angled and curved outlines. In **Move**, drag a gold handle to move a joint or resize a room. Openings retain their width. Selling furniture returns 80% rounded down.
+- Furniture previews give **width × depth × overall height** in metres, including attached parts like the desk monitor. The shaded grid shows the whole tiles reserved for placement. The **Look** tab shows the resident's reference height before hairstyle changes.
+- Wall previews show the actual length in metres, including diagonals. Straight wall costs $60 per metre, curved wall $90 and half wall $45. Reusing a shared wall avoids buying the same section twice. Rooms include flooring. Joined wall endpoints also fill closed angled and curved outlines. In **Move**, drag a gold handle to move a joint or resize a room. Openings retain their width. Selling furniture returns 80% rounded down.
 - The sun and moon cycle through daylight, night and game time. Press **V** to check the roof or see through walls.
 - In Live mode, click open ground to walk to the center of the tile. The walking grid stays hidden. A partially obstructed tile can use a smaller walking cell on the clicked side. Residents follow smooth routes through doors and around objects and pools.
 - Close placement can make a bed or door hard to reach. Use the hand tool to leave space around the object if a resident reports no path.
@@ -78,7 +79,7 @@ In VS Code on Windows, install the Microsoft C/C++ extension and open the reposi
 
 ```powershell
 cmake -S . -B build -A x64
-cmake --build build --config Release --target Daybloom household_tests -- /m:1
+cmake --build build --config Release --target Daybloom household_tests scale_tests -- /m:1
 ctest --test-dir build -C Release --output-on-failure
 .\build\bin\Release\Daybloom.exe
 cmake --install build --config Release --prefix out/Daybloom
