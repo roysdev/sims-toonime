@@ -296,6 +296,52 @@ void App::smoke(const fs::path& directory) {
     key(GLFW_KEY_HOME);
     require(pan == Point(0.f));
     zoom = 1.14f;
+    frame(w, h, {}, 0);
+    // A held right drag keeps scrolling. The view starts softly, then settles on the target.
+    Input scroll;
+    scroll.dragging = true;
+    scroll.mouse = {w * .6f, h * .3f};
+    scroll.pull = {h * .15f, 0};
+    frame(w, h, scroll, 1. / 60);
+    const float firstStep = pan.x, firstShown = view.pan.x;
+    frame(w, h, scroll, 1. / 60);
+    require(firstStep > 0 && pan.x > firstStep * 1.9f);
+    require(firstShown > 0 && firstShown < firstStep * .5f);
+    for (int i = 0; i < 60; ++i)
+        frame(w, h, {}, 1. / 60);
+    require(glm::distance(view.pan, pan) < .001f);
+    // The ground under the pointer stays put throughout an animated zoom.
+    Input wheel;
+    wheel.mouse = {w * .62f, h * .34f};
+    auto under = [&] {
+        const auto ray = pointerRay(matrix, wheel.mouse, {w, h});
+        return ray.start - ray.delta * (ray.start.y / ray.delta.y);
+    };
+    const auto anchor = under();
+    const float startHeight = view.height;
+    wheel.scroll = 2;
+    for (int i = 0; i < 40; ++i) {
+        frame(w, h, wheel, 1. / 60);
+        wheel.scroll = 0;
+        require(glm::distance(under(), anchor) < .02f);
+        if (!i) require(view.height < startHeight && view.height > startHeight * .9f);
+    }
+    require(view.height < startHeight * .75f);
+    // The plan view glides in and out. Orbiting turns it without leaving it.
+    Input plan;
+    plan.keys[GLFW_KEY_T] = true;
+    frame(w, h, plan, 1. / 60);
+    require(pitch > 1.5f && view.pitch < 1.f);
+    for (int i = 0; i < 9; ++i)
+        frame(w, h, {}, 1. / 60);
+    frame(w, h, {}, 1. / 60, (directory / "overhead-turn.png").string());
+    const float planYaw = yaw;
+    frame(w, h, orbit, 0);
+    require(pitch > 1.5f && yaw != planYaw);
+    key(GLFW_KEY_T);
+    require(pitch < 1.f);
+    key(GLFW_KEY_HOME);
+    zoom = 1.14f;
     click(478, ui.h - 211);
     require(section == 1 && tool == Tool::Sofa);
     capture("furnish");
@@ -350,7 +396,19 @@ void App::smoke(const fs::path& directory) {
     require(screen == Screen::Live);
     worldClick({6.28f, 0, 9.81f});
     require(contextTarget && *contextTarget == Cell{6.5, 9.5});
+    capture("go-here");
+    // Neither pointing at open ground nor its action menu draws a tile marker.
+    const auto menuMesh = mesh.size();
     key(GLFW_KEY_ESCAPE);
+    frame(w, h, {}, 0);
+    require(mesh.size() == menuMesh);
+    Input ground;
+    ground.mouse = *projectPixel(matrix, {6.28f, 0, 9.81f}, {w, h});
+    frame(w, h, ground, 0);
+    require(scene.hover && mesh.size() == menuMesh);
+    ground.mouse = *projectPixel(matrix, {9.5f, 1.44f, 5.5f}, {w, h});
+    frame(w, h, ground, 0);
+    require(mesh.size() > menuMesh);
     zoom = 1.32f;
     capture("live");
     for (int hour : {12, 17, 21}) {
@@ -473,6 +531,17 @@ void App::smoke(const fs::path& directory) {
     require(game.socializing());
     require(game.enqueue({2, 3}));
     capture("chat");
+    Input portraitClick;
+    portraitClick.mouse = Point{cx - 563 + 49, ui.h - 143 + 49} * ui.scale;
+    portraitClick.secondary = true;
+    frame(w, h, portraitClick, 0);
+    require(followResident && glm::distance(pan, Point{game.x, game.z} - game.size() * .5f) < 1.5f);
+    portraitClick.secondary = false;
+    portraitClick.mouse = {w * .5f, h * .5f};
+    portraitClick.dragging = true;
+    portraitClick.pull = {0, h * .1f};
+    frame(w, h, portraitClick, .02);
+    require(!followResident);
     key(GLFW_KEY_F);
     require(followResident);
     capture("eye-level");

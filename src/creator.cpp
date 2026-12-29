@@ -19,6 +19,11 @@ void App::selectResident(int index) {
     typing = false;
     until = 0;
 }
+void App::trackResident(int index) {
+    selectResident(index);
+    followResident = true;
+    zoom = std::max(zoom, 2.1f);
+}
 void App::creator(const Input& in) {
     const float mid = ui.w * .5f, cy = ui.h * .5f, x = mid - 563, y = cy - 368, cx = mid + 237;
     auto& p = game.person;

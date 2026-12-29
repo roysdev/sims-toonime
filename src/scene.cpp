@@ -1523,17 +1523,15 @@ void highlight(Mesh m, const Game& g, const SceneOptions& view) {
     const auto& hover = view.hover;
     const auto* item = hover ? g.house.objectAt(*hover) : nullptr;
     if (!view.preview || (view.preview->tool == Tool::Sell && item)) {
-        if (!hover) return;
+        // Live mode never marks the ground. Only the item under the pointer is outlined.
+        if (!hover || (!view.building && !item)) return;
         if (item) {
             auto d = objectSize(item->type);
             outline(atObject(m, *item), {0, .022f, 0}, d.x, d.z, view.preview ? coral : gold, .045f);
         } else {
             const float offset = g.house.metric ? 0.f : .5f;
             Cell p{hover->x + offset, hover->z + offset};
-            float size = view.building                                                    ? .48f
-                         : (p.x - std::floor(p.x) == .5f && p.z - std::floor(p.z) == .5f) ? .96f
-                                                                                          : .24f;
-            outline(m, {p.x, .034f, p.z}, size, size, white, .036f);
+            outline(m, {p.x, .034f, p.z}, .48f, .48f, white, .036f);
         }
         return;
     }

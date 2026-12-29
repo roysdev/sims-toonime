@@ -24,6 +24,7 @@ struct Events {
     Input current;
     Point last{}, rightDown{};
     bool pan = false, orbit = false;
+    bool turning = false, pulled = false; // The current right drag orbits, or has left the click zone.
     static Events& get(GLFWwindow* w) { return *static_cast<Events*>(glfwGetWindowUserPointer(w)); }
     explicit Events(GLFWwindow* w) {
         glfwSetWindowUserPointer(w, this);
@@ -34,14 +35,17 @@ struct Events {
         glfwSetCharCallback(w, [](GLFWwindow* w, unsigned int c) {
             if (c >= 32 && c < 127) get(w).current.letters += char(c);
         });
-        glfwSetMouseButtonCallback(w, [](GLFWwindow* w, int button, int action, int) {
+        glfwSetMouseButtonCallback(w, [](GLFWwindow* w, int button, int action, int mods) {
             if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+                auto& events = get(w);
                 double x, y;
                 glfwGetCursorPos(w, &x, &y);
-                if (action == GLFW_PRESS)
-                    get(w).rightDown = {float(x), float(y)};
-                else if (glm::distance(get(w).rightDown, Point{float(x), float(y)}) < 4)
-                    get(w).current.secondary = true;
+                if (action == GLFW_PRESS) {
+                    events.rightDown = {float(x), float(y)};
+                    events.turning = mods & GLFW_MOD_CONTROL;
+                    events.pulled = false;
+                } else if (!events.pulled && glm::distance(events.rightDown, Point{float(x), float(y)}) < 4)
+                    events.current.secondary = true;
             }
             if (button == GLFW_MOUSE_BUTTON_LEFT) {
                 if (action == GLFW_PRESS) get(w).current.press = true;
@@ -57,7 +61,13 @@ struct Events {
         glfwGetWindowSize(window, &ww, &wh);
         current.mouse = {float(x * width / std::max(1, ww)), float(y * height / std::max(1, wh))};
         bool held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-        current.orbit = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+        current.orbit =
+            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS || (held && turning);
+        const Point cursor{float(x), float(y)};
+        // Bringing a drag back to its start stops the camera. It must not count as a click.
+        if (held && glm::distance(cursor, rightDown) >= 4) pulled = true;
+        if (held && pulled && !current.orbit)
+            current.pull = (cursor - rightDown) * float(height) / float(std::max(1, wh));
         current.dragging = held || current.orbit;
         current.pointerInside =
             glfwGetWindowAttrib(window, GLFW_FOCUSED) && glfwGetWindowAttrib(window, GLFW_HOVERED);
@@ -104,6 +114,8 @@ int run(const fs::path& exe, const fs::path& smokePath) {
     }
     std::unique_ptr<GLFWcursor, decltype(&glfwDestroyCursor)> hand(
         glfwCreateStandardCursor(GLFW_POINTING_HAND_CURSOR), glfwDestroyCursor);
+    std::unique_ptr<GLFWcursor, decltype(&glfwDestroyCursor)> scroll(
+        glfwCreateStandardCursor(GLFW_RESIZE_ALL_CURSOR), glfwDestroyCursor);
     double last = glfwGetTime();
     while (!glfwWindowShouldClose(w)) {
         glfwPollEvents();
@@ -118,8 +130,10 @@ int run(const fs::path& exe, const fs::path& smokePath) {
             glfwWaitEventsTimeout(.15);
             continue;
         }
-        app.frame(width, height, events.read(w, width, height), dt);
-        glfwSetCursor(w, app.pointing() ? hand.get() : nullptr);
+        const Input input = events.read(w, width, height);
+        app.frame(width, height, input, dt);
+        const bool scrolling = app.playing() && input.pull != Point{};
+        glfwSetCursor(w, scrolling ? scroll.get() : app.pointing() ? hand.get() : nullptr);
     }
     return 0;
 }

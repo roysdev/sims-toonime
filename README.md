@@ -9,7 +9,7 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 1. Open **Daybloom.exe**. Keep the `large_assets` and `shaders` folders beside it. The game needs a Vulkan-capable graphics driver.
 2. Select **New household**. Name and style one to four adults. Create opens in the UE5 A-pose. Turn left twice for the side view. Try **Face** for a close-up, **Wardrobe** for clothing and **Personality** for a trait. Every household starts with **$20,000**.
 3. Choose Clover Bay, Maple Heights or Peachbank. Click one of three lots on the map. Each town has 12 m, 16 m and 20 m square lots. **Move in furnished** includes a home with 17 objects. **Buy empty lot & build** opens the builder. On bare land you can also buy a starter cottage for $5,160 or a furnished cottage for $7,220.
-4. In Live mode, click the fridge and choose **Have a meal**. Click the ground to walk, a housemate to chat, or a portrait to change residents. The large active portrait centers the camera on that resident. **Auto care** lets a resident look for furniture when a need gets low.
+4. In Live mode, click the fridge and choose **Have a meal**. Click the ground to walk, a housemate to chat, or a portrait to change residents. Click the large active portrait to center the camera on that resident, or right-click any portrait to follow them. **Auto care** lets a resident look for furniture when a need gets low.
 5. Choose **Find a job**, join a career, then **Start shift**. Press **3** to fast-forward. The resident returns with pay when the shift finishes. You can start one shift per resident per game day. Promotions follow three and six completed shifts. Switching careers resets progress.
 6. Press **Ctrl+S** to save. Use **Continue** from the title screen to load. There is one manual save at `%LOCALAPPDATA%\Daybloom\home.daybloom`. Saving a new household over an existing one asks for confirmation. Undo history, camera settings and favorites last for the current session.
 
@@ -24,10 +24,11 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 | Action | Input |
 | --- | --- |
 | Live, Furnish, Build | F1, F2, F3. B toggles Live and Build |
-| Pan | Right drag, WASD, arrows or move the cursor to a window edge. Hold Shift for faster keyboard movement |
-| Follow the active resident, toggle overhead view | F in Live, T in either mode. Panning releases the follow camera |
-| Orbit and tilt | Middle drag. Q and E turn the camera |
-| Zoom at cursor, reset camera | Wheel, Home |
+| Move | Hold the right button and pull towards where you want to go. The camera keeps moving, faster the further you pull. WASD, arrows and the window edges also work. Hold Shift to go faster |
+| Follow a resident | Right-click a portrait to keep the current angle, or F for eye level. Moving the camera releases it |
+| Overhead view | T. Orbiting turns the plan, T returns to the previous angle |
+| Turn and tilt | Middle drag or Ctrl+right drag. Q and E turn the camera |
+| Zoom, reset camera | Wheel zooms at the cursor. Z and X, or + and −, zoom at the center. Home resets |
 | Cycle cutaway, low walls, full walls, roof | V |
 | Toggle full and light rendering | F9. Light mode halves blade density and turns off sun shadows |
 | Live interaction menu | Left-click an item or the ground |
@@ -37,7 +38,7 @@ See the [development log](docs/Changes.md) for design decisions, changes and che
 | Hand tool | H or M. Click an item then click its destination, or drag it |
 | Show or hide grid lines | G. Snapping stays on |
 | Half-tile or quarter-tile object placement | F5 or the tile button on the left |
-| Clone, hammer, sell held item | Ctrl+E, K or X, Delete |
+| Clone, hammer, sell held item | Ctrl+E, K, Delete |
 | Rotate furniture | Shift+left drag to aim in 45° steps. R turns 90°. Comma and period turn 45° |
 | End a wall chain, cancel tool, menu | Right-click or Enter ends a chain. Esc unwinds the current action. Menu always pauses |
 | Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
@@ -52,7 +53,7 @@ Build mode pauses time. Click the cottage roof for construction tools or one of 
 - Furniture snaps to half tiles, or quarter tiles with F5. Mint previews show valid placements. Red previews explain what is blocking placement. Existing saves retain their original positions and angles until you edit them.
 - The placement preview shows dimensions and price. Straight wall costs $60 per metre, curved wall $90 and half wall $45. Reusing a shared wall avoids buying the same section twice. Rooms include flooring. Joined wall endpoints also fill closed angled and curved outlines. In **Move**, drag a gold handle to move a joint or resize a room. Openings retain their width. Selling furniture returns 80% rounded down.
 - The sun and moon cycle through daylight, night and game time. Press **V** to check the roof or see through walls.
-- In Live mode, select an open tile to walk to its center. A partially obstructed tile can use a smaller walking cell on the clicked side. Residents follow smooth routes through doors and around objects and pools.
+- In Live mode, click open ground to walk to the center of the tile. The walking grid stays hidden. A partially obstructed tile can use a smaller walking cell on the clicked side. Residents follow smooth routes through doors and around objects and pools.
 - Close placement can make a bed or door hard to reach. Use the hand tool to leave space around the object if a resident reports no path.
 
 ## Build from source

@@ -21,3 +21,9 @@ Walk orders select a tile center or a clear subcell on the clicked side. A\* sea
 ### 09:51 · Codex · Joined walls
 
 Straight, curved and diagonal runs share mitered corners. A wall ending on another wall forms a junction for detecting rooms. Compare the full and cutaway [playthrough views](Verification.md) for a continuous trim edge. Check the preview before confirming a new junction and the refund after undo.
+
+### 10:05 · Claude Code · Camera and walk orders
+
+Live and Build share smooth camera motion. Hold a right drag to keep panning, use the wheel to zoom toward the pointer and press **T** to toggle the overhead plan. Right-click a portrait to follow. Manual movement releases follow.
+
+Keep construction lines and placement markers in Build. Hovering over open ground and opening the Live walk menu should leave the ground clear. Furniture still highlights. The hidden route grid continues to govern walk destinations.

@@ -11,6 +11,10 @@ The Windows x64 Release build passed the household tests and the installed Vulka
 - Read save versions 1 through 6, check an invalid asset identifier and resume an active task. In the installed game, open a version 5 household, use the fridge, add a chair, advance a day and reload version 7. The editor writes stable identifiers for objects, actions and the resident body. Old appearance fields are preserved.
 - Check the missing-model fallback, small and large lots, all three districts, daylight, golden hour, dusk and night. The toon shading and vegetation adapt the local renderer references to Daybloom. Exact visual equivalence to the other engines was not measured.
 
+## Camera and input
+
+Hold a right drag in Live and Build and release it to check that the view settles. Wheel zoom should keep the point under the cursor fixed. Press **T**, orbit in the overhead view and press **T** again to return. Right-click a portrait to follow, then pan away. In Live, hover on grass and open the walk menu. Neither step should draw a tile. Switch to Build and check the placement footprint with grid lines hidden.
+
 ## Character review
 
 Compare `face.png` and `elio-face.png` with `flor-custom.png` and `elio-custom.png` for skin, hair, jaw shape and thumbnail changes. The `resident-heads.png` capture shows both residents under Live lighting. The playthrough checks that the original atlas covers the entire mesh, the portrait uses the same geometry, the head masks stay off the torso, and changes to jaw shape and hair height move the expected vertices.

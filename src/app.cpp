@@ -44,6 +44,7 @@ void App::say(std::string value) {
 }
 void App::go(Screen to) {
     if (to != Screen::Live) followResident = false;
+    if (!playing()) view = {}; // Open a household in place, without a glide from the last one.
     drag.reset();
     chainStart.reset();
     if (to != Screen::Build) {
@@ -63,6 +64,7 @@ void App::resetView() {
     followResident = false;
     pan = {};
     yaw = .32f;
+    view.yaw = yaw + std::remainder(view.yaw - yaw, 2 * pi); // Turn back the short way.
     pitch = previousPitch = .60f;
     zoom = 1.f;
 }
@@ -254,12 +256,60 @@ void App::moveIn(bool furnished) {
     say(std::string("Welcome to ") + worlds[world].lots[lot].name + "!");
 }
 
+// Input moves pan, yaw, pitch and zoom at once. The view on screen glides after them, which gives
+// every pan, orbit and zoom a soft start and stop. Frames without elapsed time jump to the target.
 void App::camera(const Input& in, float dt) {
     const float size = game.size();
-    auto held = [&](int key) { return glfwGetKey(window, key) == GLFW_PRESS ? 1.f : 0.f; };
-    bool controls = dialog == Dialog::None && !searching;
-    if (controls) {
-        if (!in.ctrl) yaw += (held(GLFW_KEY_E) - held(GLFW_KEY_Q)) * dt * pi / 2;
+    const bool catalog = screen == Screen::Build && !collapsed;
+    const float base = size * (catalog ? 1.46f : 1.14f);
+    auto target = [&] {
+        zoom = std::clamp(zoom, .55f, size * .94f);
+        const float height = base / zoom;
+        // A movable focal plane keeps a low close-up at shoulder height.
+        const float aim = followResident ? 1.06f : .25f + .78f * (1.f - glm::smoothstep(2.f, 6.f, height));
+        return CameraView{pan, yaw, pitch, height, aim, catalog ? -.18f : -.064f};
+    };
+    const bool jump = dt <= 0 || view.height <= 0;
+    if (jump) view = target();
+
+    auto viewAt = [&](const CameraView& v) {
+        // Flatten the lens into a plan over the last few degrees below straight down.
+        const float plan = glm::smoothstep(glm::radians(76.f), pi * .5f, v.pitch);
+        const float width = v.height * ui.w / ui.h;
+        // Overhead, stay above the trees and below the distance haze at every zoom level.
+        const float distance = glm::mix(v.height / (2.f * std::tan(glm::radians(23.f))), 20.f, plan);
+        const glm::vec3 south{std::sin(v.yaw), 0, std::cos(v.yaw)}, rise{0, 1, 0};
+        scene.focus = {size / 2 + v.pan.x, v.aim, size / 2 + v.pan.y};
+        scene.eye = scene.focus + distance * (south * std::cos(v.pitch) + rise * std::sin(v.pitch));
+        auto proj = glm::perspective(2.f * std::atan(v.height * .5f / distance), ui.w / ui.h, .06f, 180.f);
+        const auto flat =
+            glm::ortho(-width / 2, width / 2, -v.height / 2, v.height / 2, .06f, 180.f) * distance;
+        proj += (flat - proj) * plan;
+        proj[1][1] *= -1;
+        proj[2][1] = -v.offset * (1.f - plan);
+        proj[3][1] = v.offset * distance * plan;
+        return proj * glm::lookAt(scene.eye, scene.focus, rise * std::cos(v.pitch) - south * std::sin(v.pitch));
+    };
+    auto groundAt = [&](const CameraView& v) -> std::optional<Point> {
+        const auto ray = pointerRay(viewAt(v), ui.mouse, {ui.w, ui.h});
+        const float t = ray.delta.y < -.001f ? -ray.start.y / ray.delta.y : -1.f;
+        if (t <= 0 || t >= 1) return {};
+        return Point(ray.start.x + ray.delta.x * t, ray.start.z + ray.delta.z * t);
+    };
+
+    if (dialog == Dialog::None && !searching) {
+        auto held = [&](std::initializer_list<int> keys) {
+            return std::any_of(keys.begin(), keys.end(),
+                               [&](int key) { return glfwGetKey(window, key) == GLFW_PRESS; })
+                       ? 1.f
+                       : 0.f;
+        };
+        if (!in.ctrl) {
+            yaw += (held({GLFW_KEY_E}) - held({GLFW_KEY_Q})) * dt * pi / 2;
+            zoom *= std::exp((held({GLFW_KEY_Z, GLFW_KEY_EQUAL, GLFW_KEY_KP_ADD}) -
+                              held({GLFW_KEY_X, GLFW_KEY_MINUS, GLFW_KEY_KP_SUBTRACT})) *
+                             1.5f * dt);
+        }
         if (in.key(GLFW_KEY_HOME)) resetView();
         if (in.key(GLFW_KEY_V)) wallMode = (wallMode + 1) % 4;
         if (in.key(GLFW_KEY_T)) {
@@ -272,72 +322,56 @@ void App::camera(const Input& in, float dt) {
         }
         if (in.orbit) {
             yaw -= in.delta.x * .2f * pi / 180;
-            pitch = std::clamp(pitch + in.delta.y * .2f * pi / 180, 3.f * pi / 180, 76.f * pi / 180);
+            // The plan turns without tilting. T leaves it.
+            if (pitch <= 1.35f)
+                pitch = std::clamp(pitch + in.delta.y * .2f * pi / 180, 3.f * pi / 180, 76.f * pi / 180);
         }
-    }
-    const bool overhead = pitch > 1.35f;
-    const float base = size * (screen == Screen::Build && !collapsed ? 1.46f : 1.14f);
-    const float offset = screen == Screen::Build && !collapsed ? -.18f : -.064f;
-    const float oldHeight = base / zoom;
-    if (controls && in.scroll && !ui.blocked) zoom *= std::pow(.87f, -in.scroll);
-    zoom = std::clamp(zoom, .55f, size * .94f);
-    const float height = base / zoom;
-    Point right{std::cos(yaw), -std::sin(yaw)}, south{std::sin(yaw), std::cos(yaw)};
-    // A movable focal plane keeps a low close-up at shoulder height.
-    const float aim = followResident ? 1.06f : .25f + .78f * (1.f - glm::smoothstep(2.f, 6.f, height));
-    auto viewAt = [&](float span) {
-        const float width = span * ui.w / ui.h;
-        const float distance = overhead ? 60.f : span / (2.f * std::tan(glm::radians(23.f)));
-        scene.focus = {size / 2 + pan.x, aim, size / 2 + pan.y};
-        scene.eye = scene.focus +
-                    distance * glm::vec3(south.x * std::cos(pitch), std::sin(pitch), south.y * std::cos(pitch));
-        auto proj = overhead ? glm::ortho(-width / 2, width / 2, -span / 2, span / 2, .06f, 180.f)
-                             : glm::perspective(glm::radians(46.f), ui.w / ui.h, .06f, 180.f);
-        proj[1][1] *= -1;
-        if (overhead)
-            proj[3][1] = offset;
-        else
-            proj[2][1] = -offset;
-        return proj * glm::lookAt(scene.eye, scene.focus,
-                                  overhead ? glm::vec3(-south.x, 0, -south.y) : glm::vec3(0, 1, 0));
-    };
-    auto groundAt = [&](float span, Point pixel) {
-        const auto ray = pointerRay(viewAt(span), pixel, {ui.w, ui.h});
-        float t = ray.delta.y < -.001f ? -ray.start.y / ray.delta.y : -1.f;
-        return t > 0 && t < 1 ? Point(ray.start.x + ray.delta.x * t, ray.start.z + ray.delta.z * t)
-                              : Point(scene.focus.x, scene.focus.z);
-    };
-    if (controls) {
-        auto axis = [&](int a, int b) { return std::max(held(a), held(b)); };
-        Point motion{axis(GLFW_KEY_D, GLFW_KEY_RIGHT) - axis(GLFW_KEY_A, GLFW_KEY_LEFT),
-                     (in.ctrl ? 0 : axis(GLFW_KEY_S, GLFW_KEY_DOWN)) - axis(GLFW_KEY_W, GLFW_KEY_UP)};
-        if (in.pointerInside && !in.dragging && !ui.blocked && !contextTarget) {
-            constexpr float edge = 16.f;
-            auto scroll = [&](float pos, float extent) {
-                return std::clamp((pos - extent + edge) / edge, 0.f, 1.f) -
-                       std::clamp((edge - pos) / edge, 0.f, 1.f);
-            };
-            motion.x += scroll(in.mouse.x, ui.w * ui.scale);
-            motion.y += scroll(in.mouse.y, ui.h * ui.scale);
+
+        Point motion{held({GLFW_KEY_D, GLFW_KEY_RIGHT}) - held({GLFW_KEY_A, GLFW_KEY_LEFT}),
+                     (in.ctrl ? 0 : held({GLFW_KEY_S, GLFW_KEY_DOWN})) - held({GLFW_KEY_W, GLFW_KEY_UP})};
+        const Point screenSize = Point{ui.w, ui.h} * ui.scale;
+        if (in.pointerInside && !in.dragging && !contextTarget) {
+            // Full speed is reached a few pixels before the border. Panels do not stop the scroll.
+            const Point low = glm::clamp((10.f - in.mouse / ui.scale) / 6.f, 0.f, 1.f);
+            const Point high = glm::clamp((10.f - (screenSize - in.mouse) / ui.scale) / 6.f, 0.f, 1.f);
+            motion += high - low;
         }
-        motion *= 12.f * dt / zoom * (in.shift ? 2.5f : 1.f);
-        if (glm::dot(motion, motion) > 0 || (!in.orbit && in.dragging)) followResident = false;
-        pan += motion.x * right + motion.y * south;
-        if (!followResident && !in.orbit && (in.dragging || height != oldHeight)) {
-            const auto before = groundAt(oldHeight, ui.mouse - in.delta / ui.scale);
-            const auto after = groundAt(height, ui.mouse);
-            if (glm::distance(before, after) < size) pan += before - after;
+        if (glm::length(motion) > 1) motion = glm::normalize(motion);
+        // Holding a right drag keeps scrolling. Pull further from the start to go faster.
+        Point pull = in.pull / screenSize.y * 5.f;
+        if (glm::length(pull) > 2.5f) pull = glm::normalize(pull) * 2.5f;
+        motion += pull;
+        if (motion != Point{}) followResident = false;
+        motion *= base / zoom * .85f * dt * (in.shift ? 2.5f : 1.f);
+        pan += motion.x * Point{std::cos(view.yaw), -std::sin(view.yaw)} +
+               motion.y * Point{std::sin(view.yaw), std::cos(view.yaw)};
+
+        if (in.scroll && !ui.blocked) {
+            // Pan and height ease at the same rate, so the ground under the pointer holds still.
+            zoom *= std::pow(1.2f, in.scroll);
+            const auto before = groundAt(view), after = groundAt(target());
+            if (!followResident && before && after && glm::distance(*before, *after) < size)
+                pan += *before - *after;
         }
         if (followResident && !game.working()) {
             Cell at{game.x, game.z};
             if (auto item = game.activeObject()) at = centerOf(*item);
-            pan = glm::mix(pan, Point(at.x - size * .5f, at.z - size * .5f),
-                           dt > 0 ? 1.f - std::exp(-12.f * dt) : 1.f);
+            pan = Point(at.x, at.z) - size * .5f;
         }
         pan = glm::clamp(pan, Point(-size * .66f), Point(size * .66f));
     }
-    matrix = viewAt(height);
-    scene.cameraYaw = yaw;
+
+    const auto goal = target();
+    auto ease = [&](float rate) { return jump ? 1.f : 1.f - std::exp(-rate * dt); };
+    const float glide = ease(9.f), turn = ease(in.orbit ? 20.f : 9.f);
+    view.pan = glm::mix(view.pan, goal.pan, glide);
+    view.height = glm::mix(view.height, goal.height, glide);
+    view.aim = glm::mix(view.aim, goal.aim, glide);
+    view.offset = glm::mix(view.offset, goal.offset, glide);
+    view.yaw = glm::mix(view.yaw, goal.yaw, turn);
+    view.pitch = glm::mix(view.pitch, goal.pitch, turn);
+    matrix = viewAt(view);
+    scene.cameraYaw = view.yaw;
     scene.lowWalls = wallMode == 1;
     scene.fullWalls = wallMode >= 2;
     scene.roof = wallMode == 3;
@@ -404,9 +438,10 @@ std::optional<Cell> pickWall(const House& house, const SceneOptions& view, glm::
 
 void App::pick(const Input& in) {
     scene.showHandles = scene.building && movingItem && !moveFrom;
-    if (ui.blocked || in.dragging || dialog != Dialog::None) {
-        if (in.release || in.dragging) pickingUp = false;
-        if (in.release || in.dragging || dialog != Dialog::None) drag.reset();
+    // In Build, a wall or held item stays with the pointer while the camera moves.
+    if (ui.blocked || (in.dragging && !scene.building) || dialog != Dialog::None) {
+        if (in.release) pickingUp = false;
+        if (in.release || dialog != Dialog::None) drag.reset();
         return;
     }
     if (!scene.building) {
@@ -415,8 +450,8 @@ void App::pick(const Input& in) {
             const auto& r = game.member(i);
             auto feet = projectPixel(matrix, {r.x, 0, r.z}, {ui.w, ui.h});
             auto head = projectPixel(matrix, {r.x, 1.9f, r.z}, {ui.w, ui.h});
-            auto shoulder =
-                projectPixel(matrix, {r.x + .36f * std::cos(yaw), 1, r.z - .36f * std::sin(yaw)}, {ui.w, ui.h});
+            auto shoulder = projectPixel(
+                matrix, {r.x + .36f * std::cos(view.yaw), 1, r.z - .36f * std::sin(view.yaw)}, {ui.w, ui.h});
             auto middle = projectPixel(matrix, {r.x, 1, r.z}, {ui.w, ui.h});
             if (!feet || !head || !middle || !shoulder) continue;
             float radius = glm::distance(*middle, *shoulder);
@@ -716,7 +751,7 @@ void App::inGame(const Input& in, float dt) {
                 if (moveFrom) toggleMove();
                 if (!movingItem) toggleMove();
             }
-            if (in.key(GLFW_KEY_X) || in.key(GLFW_KEY_K)) chooseTool(Tool::Sell);
+            if (in.key(GLFW_KEY_K)) chooseTool(Tool::Sell);
             if (in.key(GLFW_KEY_E) && !game.house.objects.empty() && in.ctrl) {
                 if (movingItem) toggleMove();
                 chainStart.reset();
@@ -785,7 +820,7 @@ void App::liveControls(const Input& in) {
     if (ui.button({ui.w - 240, 27, 94, 44}, "Live", screen == Screen::Live ? Style::Filled : Style::Plain))
         go(Screen::Live);
     if (ui.button({ui.w - 140, 27, 110, 44}, "Menu", Style::Dark)) dialog = Dialog::Pause;
-    liveBar();
+    liveBar(in);
 
     float rx = ui.w - 126;
     if (screen == Screen::Live &&
@@ -852,19 +887,20 @@ void App::modal() {
         ui.panel({mid - 339, cy - 283, 678, 566}, 29);
         ui.text("Controls", mid, cy - 224, 43, ink, Font::Title, .5f);
         auto row = [&](int i, const char* action, const char* key) {
-            float y = cy - 156 + 40 * i;
+            float y = cy - 164 + 37 * i;
             ui.text(action, mid - 295, y, 20, muted);
             ui.text(key, mid + 295, y, 20, ink, Font::Bold, 1);
         };
-        row(0, "Pan / zoom to pointer", "WASD or right drag / wheel");
-        row(1, "Orbit / reset view", "Middle drag or Q, E / Home");
-        row(2, "Live / Furnish / Build", "F1 / F2 / F3     B toggles");
-        row(3, "Cutaway / move / sell / clone", "V / H / K / Ctrl+E");
-        row(4, "Rotate 45 or 90 degrees", "Comma or period / R");
-        row(5, "Grid lines / half or quarter tile", "G / F5");
-        row(6, "Actions / queue / go now", "Click / Shift+click / right-click");
-        row(7, "Pause / speed / jobs / switch", "Space / 1, 2, 3 / J / Tab");
-        row(8, "Undo / redo / save / cancel", "Ctrl+Z / Ctrl+Y / Ctrl+S / Esc");
+        row(0, "Move / zoom to pointer", "Hold right and drag, WASD / wheel or Z, X");
+        row(1, "Turn and tilt / overhead / reset", "Middle drag or Q, E / T / Home");
+        row(2, "Center / follow a resident", "Click / right-click a portrait");
+        row(3, "Live / Furnish / Build", "F1 / F2 / F3     B toggles");
+        row(4, "Cutaway / move / sell / clone", "V / H / K / Ctrl+E");
+        row(5, "Rotate 45 or 90 degrees", "Comma or period / R");
+        row(6, "Grid lines / half or quarter tile", "G / F5");
+        row(7, "Actions / queue / go now", "Click / Shift+click / right-click");
+        row(8, "Pause / speed / jobs / switch", "Space / 1, 2, 3 / J / Tab");
+        row(9, "Undo / redo / save / cancel", "Ctrl+Z / Ctrl+Y / Ctrl+S / Esc");
         if (ui.button({mid - 117, cy + 211, 234, 49}, "Back to game", Style::Filled)) dialog = Dialog::None;
     } else if (dialog == Dialog::SaveOver) {
         ui.panel({mid - 263, cy - 120, 526, 240});

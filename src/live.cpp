@@ -93,11 +93,13 @@ void App::actionMenu(const Input& in) {
         option(0, 72, 134, "Cancel", Style::Dark);
     if (in.press) contextTarget.reset();
 }
-void App::liveBar() {
+void App::liveBar(const Input& in) {
     float x = ui.w / 2 - 563, y = ui.h - 143;
     ui.panel({x, y, 1126, 126}, 23);
     portrait(game.person, x + 49, y + 49, 31);
-    if (ui.hit({x + 15, y + 15, 68, 68})) focusPoint({game.x, game.z});
+    const Rect active{x + 15, y + 15, 68, 68};
+    if (ui.hit(active)) focusPoint({game.x, game.z});
+    if (in.secondary && ui.hover(active)) trackResident(game.selected());
     ui.text(game.person.name, x + 93, y + 32, 24, ink, Font::Bold, 0, 140);
     ui.text(std::array{"Creative", "Social", "Active"}[game.person.trait], x + 93, y + 63, 18, jade,
             Font::Body);
@@ -178,6 +180,7 @@ void App::liveBar() {
             portrait(resident.person, chip.cx(), chip.y + 21, 17);
             ui.text(resident.person.name, chip.cx(), chip.y + 48, 16, ink, Font::Bold, .5f, 75);
             if (ui.hit(chip)) selectResident(i);
+            if (in.secondary && ui.hover(chip)) trackResident(i);
         }
         if (ui.button({x + game.count() * 87 + 21, y - 69, 134, 47}, "Socialize", Style::Glass)) {
             socialTarget = socialTarget >= 0 ? -1 : (game.selected() + 1) % game.count();

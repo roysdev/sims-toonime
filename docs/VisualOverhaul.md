@@ -14,6 +14,7 @@ Review this one home and garden before producing the whole catalog. It puts face
 
 | Reference | What Daybloom takes from it |
 | --- | --- |
+| The Sims 4 | Camera feel in Live and Build, tile-based construction and diagonal walls. Keep ground markers in Build. |
 | Paralives | A sense of being inside a home, continuous camera movement, direct manipulation and optional building guides. |
 | Cartoon Open World | The Vulkan toon PBR material system, lighting equations, depth outlines and color processing. |
 | Zombie Parkour | Believable object construction and stylized painted textures that retain material detail as light moves. |

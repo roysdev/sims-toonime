@@ -9,11 +9,18 @@ namespace toon {
 struct Input {
     std::array<bool, GLFW_KEY_LAST + 1> keys{};
     Point mouse{}, delta{};
+    Point pull{}; // Right drag, measured from where the button went down. Zero for a click.
     bool press{}, release{}, dragging{}, orbit{}, secondary{}, shift{}, ctrl{}, alt{};
     bool pointerInside = false;
     float scroll{};
     std::string letters;
     bool key(int k) const { return keys[k]; }
+};
+
+// A camera pose. Height is the span of the focal plane from the top of the screen to the bottom.
+struct CameraView {
+    Point pan{};
+    float yaw = 0, pitch = 0, height = 0, aim = 0, offset = 0;
 };
 
 class App {
@@ -23,6 +30,7 @@ class App {
     void smoke(const std::filesystem::path& directory);
     void closeRequested();
     bool pointing() const { return ui.pointing; }
+    bool playing() const { return screen == Screen::Build || screen == Screen::Live; }
 
   private:
     enum class Screen { Home, Gallery, Creator, World, Lot, Build, Live };
@@ -60,12 +68,12 @@ class App {
     float animationTime = 0;
     float yaw = .63f, zoom = 1, previewYaw = 0, now = 0, until = 0;
     Point pan{};
+    CameraView view; // What is on screen. It glides towards pan, yaw, pitch and zoom.
     std::string notice;
     Tool tool = Tool::Room;
     std::optional<Plan> drag;
     SceneOptions scene;
 
-    bool playing() const { return screen == Screen::Build || screen == Screen::Live; }
     static std::string cash(int amount);
     void say(std::string value);
     void play(const char* soundName);
@@ -83,7 +91,8 @@ class App {
     void chooseTool(Tool type);
     void portrait(const Character& person, float x, float y, float radius);
     void selectResident(int index);
-    void liveBar();
+    void trackResident(int index);
+    void liveBar(const Input& in);
     void actionMenu(const Input&);
     void focusPoint(Cell);
     void rotateTool(int steps);
