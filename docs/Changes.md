@@ -91,3 +91,7 @@ The [architecture proposal](LifeSimArchitecture.md) landed in `3e3a6b2`. The sam
 Try a [busy morning](../large_assets/images/screenshots/morning.png), [shared dinner](../large_assets/images/screenshots/dinner.png) and [visit](../large_assets/images/screenshots/visit.png). **F4** shows decisions and goals. **F6** opens Town. Each home supports up to four members, with one visitor between homes.
 
 Household saves added resident IDs in v9, clock and movement progress in v10, object and action identity in v11, dinner and memory state in v12 and scheduled work in v13. A two-home save wraps household state in `DAYBLOOM_TOWN 1`. Continue can recover the previous readable save from `.bak`. See the [player instructions](../README.md#household-life-and-neighbors).
+
+### 22:37 · Codex · Earlier history review · `caa38dd` through `3e3a6b2`
+
+This review organized the ten outstanding changes from VS Code setup through the architecture proposal, including Claude Code's camera and material work. The later simulation implementation belongs to the 22:07 chat. The proposal alone describes the earlier timing issue.
