@@ -171,7 +171,7 @@ void App::buildBar(const Input& in) {
         chainStart.reset();
         drag.reset();
         dirty |= redo ? game.redo() : game.undo();
-        say(game.message);
+        say(game.current().message);
     };
     if (toolButton(0, Icon::Undo, "Undo   Ctrl+Z", false, game.canUndo())) history(false);
     if (toolButton(1, Icon::Redo, "Redo   Ctrl+Y", false, game.canRedo())) history(true);
@@ -430,7 +430,7 @@ void App::buildBar(const Input& in) {
                     chooseTool(Tool::Room);
                     toggleMove();
                 }
-                say(game.message);
+                say(game.current().message);
             }
         }
     }

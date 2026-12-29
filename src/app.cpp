@@ -46,7 +46,7 @@ void App::say(std::string value) {
     until = now + 3;
 }
 void App::go(Screen to) {
-    if (to != Screen::Live) followResident = false;
+    if (to != Screen::Live) followResident = {};
     if (!playing()) view = {}; // Open a household in place, without a glide from the last one.
     drag.reset();
     chainStart.reset();
@@ -55,7 +55,7 @@ void App::go(Screen to) {
         moveFrom.reset();
     }
     typing = searching = cloneMode = false;
-    socialTarget = -1;
+    socialTarget = {};
     dialog = Dialog::None;
     contextTarget.reset();
     pickingUp = false;
@@ -64,7 +64,7 @@ void App::go(Screen to) {
     until = 0;
 }
 void App::resetView() {
-    followResident = false;
+    followResident = {};
     pan = {};
     yaw = .32f;
     view.yaw = yaw + std::remainder(view.yaw - yaw, 2 * pi); // Turn back the short way.
@@ -94,8 +94,8 @@ void App::back() {
         firstTile = 0;
         return;
     }
-    if (socialTarget >= 0) {
-        socialTarget = -1;
+    if (socialTarget) {
+        socialTarget = {};
         return;
     }
     if (cloneMode) {
@@ -159,7 +159,7 @@ void App::saveGame() {
         dirty = false;
         overwrite = false;
     }
-    say(game.message);
+    say(game.current().message);
 }
 void App::menu() {
     ui.image(2, {0, 0, ui.w, ui.h});
@@ -173,7 +173,7 @@ void App::menu() {
     };
     if (option(191, "New household", Style::Sunny)) {
         game = Game{};
-        game.person.outfit = 2;
+        game.current().person.outfit = 2;
         creatorTab = 0;
         creatorZoom = 1;
         previewYaw = 0;
@@ -193,7 +193,7 @@ void App::menu() {
             tool = Tool::Room;
             go(Screen::Live);
         }
-        say(game.message);
+        say(game.current().message);
     }
     if (option(323, "Concept art", Style::Plain)) {
         galleryPage = 2;
@@ -243,7 +243,7 @@ void App::chooseWorld() {
 void App::moveIn(bool furnished) {
     Game next = game;
     if (!next.buy(world, lot) || (furnished && !next.starter(true))) {
-        say(next.message);
+        say(next.current().message);
         return;
     }
     game = std::move(next);
@@ -344,7 +344,7 @@ void App::camera(const Input& in, float dt) {
         Point pull = in.pull / screenSize.y * 5.f;
         if (glm::length(pull) > 2.5f) pull = glm::normalize(pull) * 2.5f;
         motion += pull;
-        if (motion != Point{}) followResident = false;
+        if (motion != Point{}) followResident = {};
         motion *= base / zoom * .85f * dt * (in.shift ? 2.5f : 1.f);
         pan += motion.x * Point{std::cos(view.yaw), -std::sin(view.yaw)} +
                motion.y * Point{std::sin(view.yaw), std::cos(view.yaw)};
@@ -356,9 +356,10 @@ void App::camera(const Input& in, float dt) {
             if (!followResident && before && after && glm::distance(*before, *after) < size)
                 pan += *before - *after;
         }
-        if (followResident && !game.working()) {
-            Cell at{game.x, game.z};
-            if (auto item = game.activeObject()) at = centerOf(*item);
+        if (game.indexOf(followResident)>=0 && !game.member(followResident).working()) {
+            const auto& followed = game.member(followResident);
+            Cell at{followed.x,followed.z};
+            if (auto item = game.activeObject(game.indexOf(followResident))) at = centerOf(*item);
             pan = Point(at.x, at.z) - size * .5f;
         }
         pan = glm::clamp(pan, Point(-size * .66f), Point(size * .66f));
@@ -464,7 +465,7 @@ void App::pick(const Input& in) {
             if (std::abs(ui.mouse.x - middle->x) < radius && ui.mouse.y >= head->y - radius * .65f &&
                 ui.mouse.y <= feet->y + radius * .65f) {
                 ui.pointing = true;
-                if (in.press) socialTarget = i;
+                if (in.press) socialTarget = game.member(i).id;
                 return;
             }
         }
@@ -550,7 +551,7 @@ void App::pick(const Input& in) {
                     play("build");
                     dirty = true;
                 } else
-                    say(game.message);
+                    say(game.current().message);
                 drag.reset();
                 scene.preview.reset();
             }
@@ -640,7 +641,7 @@ void App::pick(const Input& in) {
                     moveFrom.reset();
                     if (line && chainStart) chainStart = plan.end;
                 } else
-                    say(game.message);
+                    say(game.current().message);
                 scene.preview.reset();
                 drag.reset();
                 return;
@@ -682,17 +683,17 @@ void App::pick(const Input& in) {
             default:
                 hint = std::string("Use ") + label(obj->type);
             }
-            if (game.willQueue()) hint = "Queue   /   " + hint;
+            if (game.current().willQueue()) hint = "Queue   /   " + hint;
             ui.pointing = true;
         }
         if (in.press && !in.shift) {
             contextTarget = c;
-            socialTarget = -1;
+            socialTarget = {};
             actionCenter = {std::clamp(ui.mouse.x, 384.f, ui.w - 299.f),
                             std::clamp(ui.mouse.y, 214.f, ui.h - 344.f)};
         } else if (in.press || in.secondary) {
             if (in.shift ? game.enqueue(c) : game.interact(c)) dirty = true;
-            say(game.message);
+            say(game.current().message);
         }
     }
     if (!hint.empty()) {
@@ -770,7 +771,7 @@ void App::inGame(const Input& in, float dt) {
                 if (auto item = game.house.atAnchor(*moveFrom)) {
                     auto point = centerOf(*item);
                     if (game.build({Tool::Sell, point, point, 0, 0, true})) dirty = true;
-                    say(game.message);
+                    say(game.current().message);
                 }
                 toggleMove();
             }
@@ -780,31 +781,31 @@ void App::inGame(const Input& in, float dt) {
             if (in.key(GLFW_KEY_R)) rotateTool(in.shift ? 3 : 6);
             if (ctrl && in.key(GLFW_KEY_Z) && game.canUndo()) {
                 dirty |= game.undo();
-                say(game.message);
+                say(game.current().message);
             }
             if (ctrl && in.key(GLFW_KEY_Y) && game.canRedo()) {
                 dirty |= game.redo();
-                say(game.message);
+                say(game.current().message);
             }
         } else {
             if (in.key(GLFW_KEY_TAB)) selectResident((game.selected() + 1) % game.count());
             if (in.key(GLFW_KEY_SPACE)) game.speed = game.speed ? 0 : 1;
             for (int i = 0; i < 4; ++i)
                 if (in.key(GLFW_KEY_0 + i)) game.speed = i;
-            if (in.key(GLFW_KEY_J) && !game.working()) dialog = Dialog::Jobs;
+            if (in.key(GLFW_KEY_J) && !game.current().working()) dialog = Dialog::Jobs;
         }
     }
     ui.enabled = dialog == Dialog::None;
     if (screen == Screen::Live && ui.enabled && game.speed && dt > 0) {
-        bool working = game.working(), moving = game.moving(), busy = game.busy();
-        const bool automatic = game.automaticAction();
+        bool working = game.current().working(), moving = game.current().moving(), busy = game.current().busy();
+        const bool automatic = game.current().automaticAction();
         game.tick(dt);
         dirty = true;
-        if (working && !game.working()) {
+        if (working && !game.current().working()) {
             play("pay");
-            say(game.message);
-        } else if (!automatic && ((moving && !game.moving()) || (busy && !game.busy())))
-            say(game.message);
+            say(game.current().message);
+        } else if (!automatic && ((moving && !game.current().moving()) || (busy && !game.current().busy())))
+            say(game.current().message);
     }
     if (screen == Screen::Build)
         buildBar(in);
@@ -847,7 +848,7 @@ void App::liveControls(const Input& in) {
     if (screen == Screen::Live && (ui.button({rx, 326, 106, 38}, followResident ? "Following" : "Follow",
                                              followResident ? Style::Filled : Style::Glass, true, 17) ||
                                    (in.key(GLFW_KEY_F) && ui.enabled))) {
-        followResident = !followResident;
+        followResident = followResident ? ResidentId{} : game.selectedId();
         if (followResident) {
             zoom = std::max(zoom, game.size() * .29f);
             pitch = .21f;
@@ -864,23 +865,23 @@ void App::careerPanel() {
     for (int i = 0; i < 3; ++i) {
         auto& job = careers[i];
         Rect r{x + 37, y + 152 + i * 108, 578, 96};
-        bool active = game.career == i;
-        int wage = active ? game.hourlyPay() : job.hourly[0];
+        bool active = game.current().career == i;
+        int wage = active ? game.current().hourlyPay() : job.hourly[0];
         ui.fill(r, active ? mint : cloud, 18);
         ui.text(job.name, r.x + 20, r.y + 27, 25, ink, Font::Bold);
         ui.text(to_string(job.hours) + " h    /    " + cash(wage) + " per hour    /    " +
                     cash(wage * job.hours) + " per shift",
                 r.x + 20, r.y + 65, 20, muted);
         if (ui.button({r.x + 406, r.y + 23, 154, 48},
-                      active            ? to_string(game.shifts) + " shifts"
-                      : game.career < 0 ? "Join"
+                      active            ? to_string(game.current().shifts) + " shifts"
+                      : game.current().career < 0 ? "Join"
                                         : "Switch",
                       Style::Filled, !active)) {
             if (game.hire(i)) {
                 dirty = true;
                 dialog = Dialog::None;
             }
-            say(game.message);
+            say(game.current().message);
         }
     }
     ui.text("Changing jobs resets your career level.", x + 38, y + 516, 19, muted);

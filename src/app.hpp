@@ -52,11 +52,11 @@ class App {
     std::optional<Cell> chainStart, contextTarget;
     Point actionCenter{}, pickupPoint{};
     bool pickingUp = false;
-    bool followResident = false;
+    ResidentId followResident;
     int grassBlades = 4;
     bool shadows = true;
-    int creatorTab = 0, wallMode = 0, previewTime = 0, category = 0, section = 0, firstTile = 0,
-        socialTarget = -1;
+    int creatorTab = 0, wallMode = 0, previewTime = 0, category = 0, section = 0, firstTile = 0;
+    ResidentId socialTarget;
     float pitch = .60f, previousPitch = .60f, creatorZoom = 1;
     std::string query;
     std::array<bool, int(Tool::Count)> favourites{};

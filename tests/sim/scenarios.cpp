@@ -34,6 +34,21 @@ Game pairHome() {
     return g;
 }
 
+void identity() {
+    Game g;
+    REQUIRE(g.addResident({"Lee"}) && g.addResident({"Kai"}));
+    auto removed = g.member(1).id;
+    auto kai = g.member(2).id;
+    REQUIRE(g.removeResident(1) && g.addResident({"Rin"}));
+    REQUIRE(g.indexOf(removed) < 0 && g.indexOf(kai) == 1);
+    auto* pointer = &g.member(kai);
+    REQUIRE(g.select(0) && &g.member(kai) == pointer && g.buy(0, 0));
+    REQUIRE(!g.hire(removed, 1) && g.hire(kai, 1) && g.work(kai));
+    REQUIRE(!g.current().working() && g.member(kai).working());
+    TempSave save;
+    REQUIRE(g.save(save.path) && g.load(save.path));
+    REQUIRE(g.member(kai).working() && g.member(kai).person.name == "Kai" && g.indexOf(removed) < 0);
+}
 void conversation() {
     auto a = pairHome();
     a.speed = 3;
@@ -140,6 +155,7 @@ void benchmark() {
 
 void simulationScenarios(bool measure) {
     fixtures();
+    identity();
     conversation();
     auto start = pairHome();
     REQUIRE(start.build({Tool::Fridge, {5, 9}}));

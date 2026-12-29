@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <map>
+#include <compare>
 #include <deque>
 #include <filesystem>
 #include <optional>
@@ -143,7 +145,14 @@ extern const std::array<Career, 3> careers;
 
 enum class Autonomy { Off, Basic, Intelligent };
 
+struct ResidentId {
+    int value = -1;
+    auto operator<=>(const ResidentId&) const = default;
+    explicit operator bool() const { return value >= 0; }
+};
+
 struct Resident {
+    ResidentId id;
     Character person;
     double x = 0, z = 0;
     float yaw = 0;                                          // Radians from +Z towards +X
@@ -159,7 +168,7 @@ struct Resident {
     bool willQueue() const { return working() || queued() || (!automatic && (moving() || busy())); }
     bool moving() const { return !route.empty(); }
     bool busy() const { return useLeft > 0; }
-    bool socializing() const { return partner >= 0 && busy(); }
+    bool socializing() const { return partner && busy(); }
     Tool activity() const { return busy() ? pending : Tool::Count; }
     double actionLeft() const { return useLeft; }
     bool working() const { return workLeft > 0; }
@@ -172,7 +181,7 @@ struct Resident {
     friend class Game;
     struct Command {
         Cell at;
-        int partner = -1;
+        ResidentId partner;
         bool joke = false;
     };
     std::deque<Command> queue;
@@ -180,41 +189,57 @@ struct Resident {
     Tool pending = Tool::Count;
     Cell target{-1, -1};
     double useLeft = 0, autonomyDelay = 0;
-    int lastShift = 0, partner = -1;
+    int lastShift = 0;
+    ResidentId partner;
     bool joking = false;
     Autonomy mode = Autonomy::Intelligent;
     bool automatic = false;
     std::minstd_rand random;
-    bool exploring() const { return automatic && moving() && pending == Tool::Count && partner < 0; }
+    bool exploring() const { return automatic && moving() && pending == Tool::Count && !partner; }
     float randomUnit();
     void interrupt();
 };
 
-// The selected resident lives in the base subobject. Indices are stable during play.
-// Use member(i) again after changing selection instead of retaining a reference.
-struct SimulationStats { unsigned long long searches = 0, candidates = 0, retries = 0; };
-class Game : public Resident {
+struct SimulationStats {
+    unsigned long long searches = 0, candidates = 0, retries = 0;
+};
+class Game {
+    using Command = Resident::Command;
+
   public:
+    Game();
     SimulationStats stats;
+    Resident& current() { return member(selected()); }
+    const Resident& current() const { return member(selected()); }
+    ResidentId selectedId() const { return focus; }
+    int indexOf(ResidentId id) const;
+    Resident& member(ResidentId id) { return member(indexOf(id)); }
+    const Resident& member(ResidentId id) const { return member(indexOf(id)); }
     House house;
     int world = -1, lot = -1, funds = 20000;
     int day = 1, speed = 1;
     double minute = 480;
     int count() const { return residents; }
-    int selected() const { return focus; }
+    int selected() const { return indexOf(focus); }
     Resident& member(int i);
     const Resident& member(int i) const;
     bool addResident(const Character& person);
     bool removeResident(int i);
     bool select(int i);
     int friendship(int i) const;
-    bool socialize(int i, bool joke = false);
+    bool socialize(ResidentId source, int i, bool joke = false);
+    bool socialize(int i, bool joke = false) { return socialize(focus, i, joke); }
     // Player orders replace autonomous actions and queue behind other player orders.
-    bool enqueueSocial(int i, bool joke = false);
-    bool enqueue(Cell c);
-    bool cancelCurrent();
-    bool cancelQueued(int i);
-    std::string queueLabel(int i) const;
+    bool enqueueSocial(ResidentId source, int i, bool joke = false);
+    bool enqueueSocial(int i, bool joke = false) { return enqueueSocial(focus, i, joke); }
+    bool enqueue(ResidentId source, Cell c);
+    bool enqueue(Cell c) { return enqueue(focus, c); }
+    bool cancelCurrent(ResidentId source);
+    bool cancelCurrent() { return cancelCurrent(focus); }
+    bool cancelQueued(ResidentId source, int i);
+    bool cancelQueued(int i) { return cancelQueued(focus, i); }
+    std::string queueLabel(const Resident& actor, int i) const;
+    std::string queueLabel(int i) const { return queueLabel(current(), i); }
 
     int size() const;
     bool buy(int worldIndex, int lotIndex);
@@ -229,13 +254,16 @@ class Game : public Resident {
     bool redo();
     bool canUndo() const { return !past.empty(); }
     bool canRedo() const { return !future.empty(); }
-    bool interact(Cell c); // Walk or use an object from a reachable adjacent cell
+    bool interact(ResidentId source, Cell c);
+    bool interact(Cell c) { return interact(focus, c); } // Walk or use an object from a reachable adjacent cell
     std::optional<Cell> groundTarget(Cell point) const;
     const Object* activeObject(int i) const;
-    const Object* activeObject() const { return activeObject(focus); }
-    bool workedToday() const { return lastShift == day; }
-    bool hire(int index);
-    bool work();
+    const Object* activeObject() const { return activeObject(selected()); }
+    bool workedToday() const { return current().lastShift == day; }
+    bool hire(ResidentId source, int index);
+    bool hire(int index) { return hire(focus, index); }
+    bool work(ResidentId source);
+    bool work() { return work(focus); }
     void tick(double seconds);
     bool save(const std::filesystem::path& path);
     bool load(const std::filesystem::path& path);
@@ -246,28 +274,31 @@ class Game : public Resident {
         int cost;
     };
     std::deque<Edit> past, future;
-    int residents = 1, focus = 0;
-    std::array<Resident, 4> others;
-    std::array<std::array<int, 4>, 4> friends{};
+    int residents = 1;
+    ResidentId focus{0};
+    int nextResident = 1;
+    std::array<Resident, 4> roster;
+    std::map<std::pair<ResidentId, ResidentId>, int> friends;
+    int affinity(ResidentId first, ResidentId second) const;
     bool occupied(Cell c) const;
-    bool reserved(Cell c) const;
+    bool reserved(const Resident& actor, Cell c) const;
     void resetActions();
-    bool schedule(Command command);
-    void tickResident(double elapsed);
+    bool schedule(Resident& actor, Command command);
+    void tickResident(Resident& actor, double elapsed);
     Quote evaluate(const Plan& plan, House& next) const;
     Quote place(Object item, House& next) const;
     Quote evaluateMove(Cell source, Cell destination, int rotation, House& next) const;
     Quote evaluateStarter(House& next, bool furnished) const;
     void commit(House&& next, int cost);
     bool restore(std::deque<Edit>& from, std::deque<Edit>& to);
-    bool chooseActivity();
-    bool wander();
-    bool navigate(Command cmd, bool fromAI = false);
-    bool navigateGrid(Cell goal, const Object* object);
-    bool navigateMetric(Cell goal, const Object* item, int partnerIndex);
-    void arrive();
-    void finishUse();
-    void finishShift();
+    bool chooseActivity(Resident& actor);
+    bool wander(Resident& actor);
+    bool navigate(Resident& actor, Command cmd, bool fromAI = false);
+    bool navigateGrid(Resident& actor, Cell goal, const Object* object);
+    bool navigateMetric(Resident& actor, Cell goal, const Object* item, int partnerIndex);
+    void arrive(Resident& actor);
+    void finishUse(Resident& actor);
+    void finishShift(Resident& actor);
     bool valid() const;
 };
 

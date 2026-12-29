@@ -17,18 +17,18 @@ void App::portrait(const Character& person, float x, float y, float r) {
 void App::selectResident(int index) {
     contextTarget.reset();
     game.select(index);
-    socialTarget = -1;
+    socialTarget = {};
     typing = false;
     until = 0;
 }
 void App::trackResident(int index) {
     selectResident(index);
-    followResident = true;
+    followResident = game.selectedId();
     zoom = std::max(zoom, 2.1f);
 }
 void App::creator(const Input& in) {
     const float mid = ui.w * .5f, cy = ui.h * .5f, x = mid - 563, y = cy - 368, cx = mid + 237;
-    auto& p = game.person;
+    auto& p = game.current().person;
     ui.panel({x, y, 471, 735}, 30);
     ui.text("01   /   CREATE A HOUSEHOLD", x + 31, y + 41, 18, jade, Font::Bold);
     ui.text("Meet your resident", x + 29, y + 89, 42, ink, Font::Title, 0, 408);

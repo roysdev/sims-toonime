@@ -43,12 +43,12 @@ const char* actionTitle(Tool item) {
 }
 } // namespace
 void App::focusPoint(Cell point) {
-    followResident = false;
+    followResident = {};
     pan = {point.x - game.size() * .5f, point.z - game.size() * .5f};
     zoom = std::max(zoom, 2.1f);
 }
 void App::actionMenu(const Input& in) {
-    if (dialog != Dialog::None || in.dragging || in.secondary || in.scroll || socialTarget >= 0 || ui.clicked) {
+    if (dialog != Dialog::None || in.dragging || in.secondary || in.scroll || socialTarget || ui.clicked) {
         contextTarget.reset();
         return;
     }
@@ -56,7 +56,7 @@ void App::actionMenu(const Input& in) {
     const auto* item = game.house.objectAt(target);
     scene.hover = target;
     const float x = actionCenter.x, y = actionCenter.y;
-    const bool busy = game.willQueue();
+    const bool busy = game.current().willQueue();
     auto option = [&](float dx, float dy, float width, const std::string& title, Style style = Style::Plain,
                       bool active = true) {
         Rect button{x + dx - width * .5f, y + dy - 21, width, 42};
@@ -65,11 +65,11 @@ void App::actionMenu(const Input& in) {
     };
     ui.disk(x, y + 4, 39, rgb(0x0f383c, .22f));
     ui.disk(x, y, 39, paper);
-    portrait(game.person, x, y, 32);
+    portrait(game.current().person, x, y, 32);
     std::string title = actionTitle(item ? item->type : Tool::Count);
     if (option(0, -74, 222, busy ? "Queue   /   " + title : title, Style::Sunny)) {
         if (game.enqueue(target)) dirty = true;
-        say(game.message);
+        say(game.current().message);
     }
     if (option(-123, 0, 142, "Focus view", Style::Plain)) focusPoint(target);
     if (option(123, 0, 142, item ? "Move item" : "Build here", Style::Plain)) {
@@ -83,10 +83,10 @@ void App::actionMenu(const Input& in) {
         } else
             chooseTool(Tool::Room);
     }
-    if (busy && !game.working()) {
+    if (busy && !game.current().working()) {
         if (option(-78, 72, 149, "Do this now", Style::Filled)) {
             if (game.interact(target)) dirty = true;
-            say(game.message);
+            say(game.current().message);
         }
         option(78, 72, 134, "Cancel", Style::Dark);
     } else
@@ -96,14 +96,14 @@ void App::actionMenu(const Input& in) {
 void App::liveBar(const Input& in) {
     float x = ui.w / 2 - 563, y = ui.h - 143;
     ui.panel({x, y, 1126, 126}, 23);
-    portrait(game.person, x + 49, y + 49, 31);
+    portrait(game.current().person, x + 49, y + 49, 31);
     const Rect active{x + 15, y + 15, 68, 68};
-    if (ui.hit(active)) focusPoint({game.x, game.z});
+    if (ui.hit(active)) focusPoint({game.current().x, game.current().z});
     if (in.secondary && ui.hover(active)) trackResident(game.selected());
-    ui.text(game.person.name, x + 93, y + 32, 24, ink, Font::Bold, 0, 140);
-    ui.text(std::array{"Creative", "Social", "Active"}[game.person.trait], x + 93, y + 63, 18, jade,
+    ui.text(game.current().person.name, x + 93, y + 32, 24, ink, Font::Bold, 0, 140);
+    ui.text(std::array{"Creative", "Social", "Active"}[game.current().person.trait], x + 93, y + 63, 18, jade,
             Font::Body);
-    ui.text(game.actionName() + (game.busy() ? "   " + to_string(int(std::ceil(game.actionLeft()))) + "m" : ""),
+    ui.text(game.current().actionName() + (game.current().busy() ? "   " + to_string(int(std::ceil(game.current().actionLeft()))) + "m" : ""),
             x + 22, y + 100, 19, muted, Font::Bold, 0, 202);
     auto meter = [&](float xx, float yy, const char* name, float amount) {
         ui.text(name, xx, yy, 18, ink, Font::Body);
@@ -118,37 +118,37 @@ void App::liveBar(const Input& in) {
             ui.text(to_string(int(amount)), xx + 148, yy, 16, white, Font::Bold, .5f);
         }
     };
-    meter(x + 249, y + 28, "Hunger", game.hunger);
-    meter(x + 249, y + 63, "Energy", game.energy);
-    meter(x + 249, y + 98, "Bladder", game.bladder);
-    meter(x + 477, y + 28, "Hygiene", game.hygiene);
-    meter(x + 477, y + 63, "Fun", game.fun);
-    meter(x + 477, y + 98, "Social", game.social);
+    meter(x + 249, y + 28, "Hunger", game.current().hunger);
+    meter(x + 249, y + 63, "Energy", game.current().energy);
+    meter(x + 249, y + 98, "Bladder", game.current().bladder);
+    meter(x + 477, y + 28, "Hygiene", game.current().hygiene);
+    meter(x + 477, y + 63, "Fun", game.current().fun);
+    meter(x + 477, y + 98, "Social", game.current().social);
     ui.fill({x + 705, y + 15, 2, 96}, mint);
     std::string job = "No career", detail = "Choose a paid shift", stats = "No earnings yet";
-    if (game.career >= 0) {
-        job = std::string(careers[game.career].name) + "   /   Lv. " + to_string(game.level + 1);
-        detail = "$" + to_string(game.hourlyPay()) + " per hour";
-        stats = game.level < 2 ? to_string(3 - game.shifts % 3) + " shifts to promotion" : "Top level";
-        if (game.working())
-            detail = to_string(int(std::ceil(game.workLeft))) + " min left";
+    if (game.current().career >= 0) {
+        job = std::string(careers[game.current().career].name) + "   /   Lv. " + to_string(game.current().level + 1);
+        detail = "$" + to_string(game.current().hourlyPay()) + " per hour";
+        stats = game.current().level < 2 ? to_string(3 - game.current().shifts % 3) + " shifts to promotion" : "Top level";
+        if (game.current().working())
+            detail = to_string(int(std::ceil(game.current().workLeft))) + " min left";
         else if (game.workedToday())
             detail = "Next shift tomorrow";
     }
     ui.text(job, x + 729, y + 28, 21, ink, Font::Bold, 0, 184);
     ui.text(detail, x + 729, y + 62, 18, muted, Font::Body, 0, 184);
     ui.text(stats, x + 729, y + 96, 17, jade, Font::Body, 0, 184);
-    if (ui.button({x + 923, y + 16, 183, 42}, "Careers", Style::Plain, !game.working())) dialog = Dialog::Jobs;
-    if (ui.button({x + 923, y + 68, 183, 42}, game.career < 0 ? "Find a job" : "Start shift", Style::Sunny,
-                  !game.working() && !game.workedToday())) {
-        if (game.career < 0)
+    if (ui.button({x + 923, y + 16, 183, 42}, "Careers", Style::Plain, !game.current().working())) dialog = Dialog::Jobs;
+    if (ui.button({x + 923, y + 68, 183, 42}, game.current().career < 0 ? "Find a job" : "Start shift", Style::Sunny,
+                  !game.current().working() && !game.workedToday())) {
+        if (game.current().career < 0)
             dialog = Dialog::Jobs;
         else {
             if (game.work()) {
                 dirty = true;
                 if (!game.speed) game.speed = 1;
             }
-            say(game.message);
+            say(game.current().message);
         }
     }
     ui.panel({ui.w / 2 - 223, 16, 446, 66}, 21);
@@ -165,17 +165,17 @@ void App::liveBar(const Input& in) {
             game.speed = i;
     }
     constexpr const char* modes[] = {"AI   /   Off", "AI   /   Basic", "AI   /   Intelligent"};
-    if (ui.button({20, 143, 188, 39}, modes[int(game.autonomy())],
-                  game.autonomy() == Autonomy::Off ? Style::Glass : Style::Filled, true, 17)) {
-        if (game.autonomy() == Autonomy::Intelligent) {
-            game.setAutonomy(Autonomy::Basic);
-            say(game.person.name + " will use furniture to take care of needs.");
-        } else if (game.autonomy() == Autonomy::Basic) {
-            game.setAutonomy(Autonomy::Off);
-            say("You control all of " + game.person.name + "'s activities.");
+    if (ui.button({20, 143, 188, 39}, modes[int(game.current().autonomy())],
+                  game.current().autonomy() == Autonomy::Off ? Style::Glass : Style::Filled, true, 17)) {
+        if (game.current().autonomy() == Autonomy::Intelligent) {
+            game.current().setAutonomy(Autonomy::Basic);
+            say(game.current().person.name + " will use furniture to take care of needs.");
+        } else if (game.current().autonomy() == Autonomy::Basic) {
+            game.current().setAutonomy(Autonomy::Off);
+            say("You control all of " + game.current().person.name + "'s activities.");
         } else {
-            game.setAutonomy(Autonomy::Intelligent);
-            say(game.person.name + " will explore, socialize and take care of needs.");
+            game.current().setAutonomy(Autonomy::Intelligent);
+            say(game.current().person.name + " will explore, socialize and take care of needs.");
         }
         dirty = true;
     }
@@ -191,49 +191,49 @@ void App::liveBar(const Input& in) {
             if (in.secondary && ui.hover(chip)) trackResident(i);
         }
         if (ui.button({x + game.count() * 87 + 21, y - 69, 134, 47}, "Socialize", Style::Glass)) {
-            socialTarget = socialTarget >= 0 ? -1 : (game.selected() + 1) % game.count();
+            socialTarget = socialTarget ? ResidentId{} : game.member((game.selected()+1)%game.count()).id;
         }
     }
-    if (socialTarget >= 0 && socialTarget < game.count()) {
+    if (game.indexOf(socialTarget)>=0) {
         float px = ui.w / 2 - 166, py = y - 217;
         auto& friendResident = game.member(socialTarget);
         ui.panel({px, py, 332, 126}, 20);
         portrait(friendResident.person, px + 38, py + 34, 23);
         ui.text(friendResident.person.name, px + 73, py + 23, 20, ink, Font::Bold, 0, 174);
-        ui.text("Friendship    " + to_string(game.friendship(socialTarget)) + " / 100", px + 73, py + 47, 17,
+        ui.text("Friendship    " + to_string(game.friendship(game.indexOf(socialTarget))) + " / 100", px + 73, py + 47, 17,
                 muted);
-        if (ui.button({px + 276, py + 12, 42, 35}, "x")) socialTarget = -1;
-        if (socialTarget >= 0 && game.count() > 2 && ui.button({px + 225, py + 12, 43, 35}, ">")) {
+        if (ui.button({px + 276, py + 12, 42, 35}, "x")) socialTarget = {};
+        if (socialTarget && game.count() > 2 && ui.button({px + 225, py + 12, 43, 35}, ">")) {
             do {
-                socialTarget = (socialTarget + 1) % game.count();
-            } while (socialTarget == game.selected());
+                socialTarget = game.member((game.indexOf(socialTarget)+1)%game.count()).id;
+            } while (socialTarget == game.selectedId());
         }
         for (int j = 0; j < 2; ++j)
-            if (socialTarget >= 0 &&
+            if (socialTarget &&
                 ui.button({px + 14 + j * 156, py + 70, 148, 41}, j ? "Tell a joke" : "Chat", Style::Filled,
                           !friendResident.working())) {
-                if (game.enqueueSocial(socialTarget, j == 1)) {
+                if (game.enqueueSocial(game.indexOf(socialTarget), j == 1)) {
                     dirty = true;
-                    socialTarget = -1;
+                    socialTarget = {};
                 }
-                say(game.message);
+                say(game.current().message);
             }
     }
-    if (game.busy() || game.working() || game.moving() || game.queued()) {
+    if (game.current().busy() || game.current().working() || game.current().moving() || game.current().queued()) {
         float top = 194;
-        ui.panel({20, top, 188, 84 + game.queued() * 33.f}, 17);
-        ui.text(game.automaticAction() ? "AI ACTION" : "ACTIONS", 35, top + 20, 15, muted, Font::Bold);
-        ui.text(game.actionName(), 35, top + 53, 17, jade, Font::Bold, 0, 120);
-        if (!game.working() && ui.button({165, top + 38, 30, 30}, "x", Style::Plain, true, 16)) {
+        ui.panel({20, top, 188, 84 + game.current().queued() * 33.f}, 17);
+        ui.text(game.current().automaticAction() ? "AI ACTION" : "ACTIONS", 35, top + 20, 15, muted, Font::Bold);
+        ui.text(game.current().actionName(), 35, top + 53, 17, jade, Font::Bold, 0, 120);
+        if (!game.current().working() && ui.button({165, top + 38, 30, 30}, "x", Style::Plain, true, 16)) {
             dirty |= game.cancelCurrent();
-            say(game.message);
+            say(game.current().message);
         }
-        for (int i = 0; i < game.queued(); ++i) {
+        for (int i = 0; i < game.current().queued(); ++i) {
             float yy = top + 85 + i * 33;
             ui.text(game.queueLabel(i), 35, yy, 17, ink, Font::Body, 0, 122);
             if (ui.button({165, yy - 15, 30, 30}, "x", Style::Plain, true, 16)) {
                 dirty |= game.cancelQueued(i);
-                say(game.message);
+                say(game.current().message);
                 break;
             }
         }

@@ -27,7 +27,7 @@ const std::array<World, 3> worlds{
 const std::array<Career, 3> careers{
     {{"Barista", 4, {32, 48, 70}}, {"Florist", 6, {38, 55, 85}}, {"Illustrator", 8, {45, 72, 110}}}};
 
-namespace {
+namespace detail {
 
 struct Item {
     const char* name;
@@ -66,36 +66,6 @@ constexpr Item catalog[] = {{"Room", 60},
                             {"Curved wall", 90}};
 static_assert(std::size(catalog) == static_cast<int>(Tool::Count));
 constexpr int maxFunds = 1'000'000'000;
-// Keep the no-activity sentinel stable when build tools are appended to the catalog.
-constexpr int noActivity = 28;
-// Stable asset keys are independent of display names and enum order.
-struct AssetKey {
-    Tool type;
-    std::string_view key;
-};
-constexpr AssetKey assets[] = {
-    {Tool::Bed, "bed"},         {Tool::Fridge, "fridge"},     {Tool::Shower, "shower"},
-    {Tool::Sofa, "sofa"},       {Tool::Desk, "desk"},         {Tool::Plant, "plant"},
-    {Tool::Toilet, "toilet"},   {Tool::Table, "table"},       {Tool::Chair, "chair"},
-    {Tool::Lamp, "lamp"},       {Tool::Bookcase, "bookcase"}, {Tool::Sink, "sink"},
-    {Tool::Counter, "counter"}, {Tool::Dresser, "dresser"},   {Tool::Tree, "tree"},
-    {Tool::Flowers, "flowers"}, {Tool::Count, "idle"}};
-std::string_view assetKey(Tool type) {
-    for (auto& a : assets)
-        if (a.type == type) return a.key;
-    return {};
-}
-bool readAsset(std::istream& input, Tool& type) {
-    std::string key;
-    if (!(input >> key)) return false;
-    for (auto& a : assets)
-        if (a.key == key) {
-            type = a.type;
-            return true;
-        }
-    return false;
-}
-
 constexpr std::array<Cell, 4> offsets{{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
 
 bool wallLine(Tool t) {
@@ -271,7 +241,8 @@ float benefit(const Resident& r, Tool type, float fun, float social) {
     }
 }
 
-} // namespace
+} // namespace detail
+using namespace detail;
 
 const char* label(Tool tool) {
     return tool >= Tool::Room && tool < Tool::Count ? catalog[static_cast<int>(tool)].name : "";
@@ -386,11 +357,19 @@ bool House::poolAt(Cell c) const {
                        [&](const Surface& s) { return s.at == c && s.type == Tool::Pool; });
 }
 
+Game::Game() {
+    roster[0].id = focus;
+}
+int Game::indexOf(ResidentId id) const {
+    for (int i = 0; i < count(); ++i)
+        if (roster[i].id == id) return i;
+    return -1;
+}
 Resident& Game::member(int i) {
-    return i == focus ? static_cast<Resident&>(*this) : others.at(i);
+    return roster.at(i);
 }
 const Resident& Game::member(int i) const {
-    return i == focus ? static_cast<const Resident&>(*this) : others.at(i);
+    return roster.at(i);
 }
 const Object* Game::activeObject(int i) const {
     const auto& r = member(i);
@@ -398,17 +377,14 @@ const Object* Game::activeObject(int i) const {
 }
 bool Game::select(int i) {
     if (i < 0 || i >= count()) return false;
-    if (i != focus) {
-        others[focus] = std::move(static_cast<Resident&>(*this));
-        static_cast<Resident&>(*this) = std::move(others[i]);
-        focus = i;
-    }
+    focus = member(i).id;
     return true;
 }
 bool Game::addResident(const Character& character) {
     if (residents >= 4 || size() || !validPerson(character)) return false;
-    others[residents] = Resident{};
-    others[residents].person = character;
+    roster[residents] = Resident{};
+    roster[residents].id = ResidentId{nextResident++};
+    roster[residents].person = character;
     ++residents;
     return select(residents - 1);
 }
@@ -416,8 +392,8 @@ bool Game::removeResident(int i) {
     if (size() || residents <= 1 || !select(i)) return false;
     for (int j = i; j < residents - 1; ++j)
         member(j) = std::move(member(j + 1));
-    if (focus == residents - 1) select(focus - 1);
     --residents;
+    select(std::min(i, residents - 1));
     return true;
 }
 bool Game::occupied(Cell c) const {
@@ -425,9 +401,9 @@ bool Game::occupied(Cell c) const {
         if (member(i).cell() == c) return true;
     return false;
 }
-bool Game::reserved(Cell c) const {
+bool Game::reserved(const Resident& actor, Cell c) const {
     for (int i = 0; i < count(); ++i)
-        if (i != focus && member(i).target == c) return true;
+        if (member(i).id != actor.id && member(i).target == c) return true;
     return false;
 }
 void Game::resetActions() {
@@ -442,17 +418,17 @@ int Game::size() const {
 
 bool Game::buy(int worldIndex, int lotIndex) {
     if (world != -1 || !validLot(worldIndex, lotIndex)) {
-        message = "Select an available lot.";
+        current().message = "Select an available lot.";
         return false;
     }
     for (int i = 0; i < count(); ++i)
         if (!validPerson(member(i).person)) {
-            message = "Check your resident's name and appearance.";
+            current().message = "Check your resident's name and appearance.";
             return false;
         }
     const Lot& site = worlds[worldIndex].lots[lotIndex];
     if (funds < site.price) {
-        message = "Not enough money for this lot.";
+        current().message = "Not enough money for this lot.";
         return false;
     }
     world = worldIndex;
@@ -464,7 +440,7 @@ bool Game::buy(int worldIndex, int lotIndex) {
         member(i).z = site.size - 1.5;
         member(i).random = residentRandom(world, lot, i);
     }
-    message = std::string("Welcome to ") + site.name + "!";
+    current().message = std::string("Welcome to ") + site.name + "!";
     return true;
 }
 
@@ -503,7 +479,7 @@ Quote Game::relocateQuote(Cell source, Cell destination, int rotation) const {
 
 Quote Game::moveFree(Cell source, Plan plan, bool commitIt) {
     auto reject = [&](const char* reason) {
-        if (commitIt) message = reason;
+        if (commitIt) current().message = reason;
         return Quote{false, 0, reason};
     };
     const Object* item = house.atAnchor(source);
@@ -523,9 +499,9 @@ Quote Game::moveFree(Cell source, Plan plan, bool commitIt) {
     if (commitIt) {
         if (q.valid) {
             commit(std::move(next), 0);
-            message = "Furniture moved.";
+            current().message = "Furniture moved.";
         } else
-            message = q.message;
+            current().message = q.message;
     }
     return q;
 }
@@ -534,11 +510,11 @@ bool Game::relocate(Cell source, Cell destination, int rotation) {
     House next;
     const auto result = evaluateMove(source, destination, rotation, next);
     if (!result.valid) {
-        message = result.message;
+        current().message = result.message;
         return false;
     }
     commit(std::move(next), 0);
-    message = "Furniture moved.";
+    current().message = "Furniture moved.";
     return true;
 }
 
@@ -672,13 +648,13 @@ bool Game::build(const Plan& plan) {
     House next;
     const auto result = evaluate(plan, next);
     if (!result.valid) {
-        message = result.message;
+        current().message = result.message;
         return false;
     }
     commit(std::move(next), result.cost);
-    message = plan.tool == Tool::Sell ? "Removed." : std::string(label(plan.tool)) + " placed.";
-    if (result.cost > 0) message += " -$" + std::to_string(result.cost);
-    if (result.cost < 0) message += " +$" + std::to_string(-result.cost);
+    current().message = plan.tool == Tool::Sell ? "Removed." : std::string(label(plan.tool)) + " placed.";
+    if (result.cost > 0) current().message += " -$" + std::to_string(result.cost);
+    if (result.cost < 0) current().message += " +$" + std::to_string(-result.cost);
     return true;
 }
 
@@ -754,11 +730,11 @@ bool Game::starter(bool furnished) {
     House next;
     const auto result = evaluateStarter(next, furnished);
     if (!result.valid) {
-        message = result.message;
+        current().message = result.message;
         return false;
     }
     commit(std::move(next), result.cost);
-    message = "Starter home built. -$" + std::to_string(result.cost);
+    current().message = "Starter home built. -$" + std::to_string(result.cost);
     return true;
 }
 
@@ -766,14 +742,14 @@ bool Game::restore(std::deque<Edit>& from, std::deque<Edit>& to) {
     if (from.empty()) return false;
     Edit& edit = from.back();
     if (funds + edit.cost < 0 || funds + edit.cost > balanceLimit(*this)) {
-        message = "Insufficient funds or balance limit reached.";
+        current().message = "Insufficient funds or balance limit reached.";
         return false;
     }
     for (int i = 0; i < count(); ++i)
         if (edit.previous.metric
                 ? !vacant(edit.previous, {member(i).x, member(i).z})
                 : (edit.previous.objectAt(member(i).cell()) || edit.previous.poolAt(member(i).cell()))) {
-            message = "Move your resident first.";
+            current().message = "Move your resident first.";
             return false;
         }
     funds += edit.cost;
@@ -781,7 +757,7 @@ bool Game::restore(std::deque<Edit>& from, std::deque<Edit>& to) {
     house = std::move(edit.previous);
     from.pop_back();
     resetActions();
-    message = &from == &past ? "Edit undone." : "Edit redone.";
+    current().message = &from == &past ? "Edit undone." : "Edit redone.";
     return true;
 }
 
@@ -800,78 +776,94 @@ std::string Resident::actionName() const {
     if (busy() && isFurniture(pending)) return catalog[int(pending)].activity;
     return "At home";
 }
-int Game::friendship(int i) const {
-    return i >= 0 && i < count() ? friends[focus][i] : 0;
+int Game::affinity(ResidentId first, ResidentId second) const {
+    auto it = friends.find(std::minmax(first, second));
+    return it == friends.end() ? 0 : it->second;
 }
-std::string Game::queueLabel(int i) const {
-    if (i < 0 || i >= queued()) return {};
-    const auto& cmd = queue[i];
-    if (cmd.partner >= 0)
+int Game::friendship(int i) const {
+    return i >= 0 && i < count() ? affinity(focus, member(i).id) : 0;
+}
+std::string Game::queueLabel(const Resident& actor, int i) const {
+    if (i < 0 || i >= actor.queued()) return {};
+    const auto& cmd = actor.queue[i];
+    if (cmd.partner)
         return std::string(cmd.joke ? "Joke with " : "Chat with ") + member(cmd.partner).person.name;
     const auto* object = house.objectAt(cmd.at);
     return object ? label(object->type) : "Walk here";
 }
-bool Game::cancelQueued(int i) {
-    if (i < 0 || i >= queued()) return false;
-    queue.erase(queue.begin() + i);
-    message = "Removed from queue.";
+bool Game::cancelQueued(ResidentId source, int i) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    if (i < 0 || i >= actor.queued()) return false;
+    actor.queue.erase(actor.queue.begin() + i);
+    actor.message = "Removed from queue.";
     return true;
 }
-bool Game::cancelCurrent() {
-    if (working()) {
-        workLeft = 0;
-        message = "Left work early. No pay for this shift.";
+bool Game::cancelCurrent(ResidentId source) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    if (actor.working()) {
+        actor.workLeft = 0;
+        actor.message = "Left work early. No pay for this shift.";
         return true;
     }
-    if (!moving() && !busy()) return false;
-    interrupt();
-    message = "Action cancelled.";
+    if (!actor.moving() && !actor.busy()) return false;
+    actor.interrupt();
+    actor.message = "Action cancelled.";
     return true;
 }
-bool Game::schedule(Command cmd) {
-    if (!size() || (!inside(cmd.at, size()) && !house.objectAt(cmd.at)) || cmd.partner >= count() ||
-        cmd.partner == focus)
+bool Game::schedule(Resident& actor, Command cmd) {
+    if (!size() || (!inside(cmd.at, size()) && !house.objectAt(cmd.at)) ||
+        (cmd.partner && indexOf(cmd.partner) < 0) || cmd.partner == actor.id)
         return false;
-    if (!willQueue()) {
-        return cmd.partner < 0 ? interact(cmd.at) : socialize(cmd.partner, cmd.joke);
+    if (!actor.willQueue()) {
+        return !cmd.partner ? interact(actor.id, cmd.at) : socialize(actor.id, indexOf(cmd.partner), cmd.joke);
     }
-    if (queued() >= 6) {
-        message = "Action queue is full.";
+    if (actor.queued() >= 6) {
+        actor.message = "Action queue is full.";
         return false;
     }
-    queue.push_back(cmd);
-    message = "Queued " + queueLabel(queued() - 1) + ".";
+    actor.queue.push_back(cmd);
+    actor.message = "Queued " + queueLabel(actor, actor.queued() - 1) + ".";
     return true;
 }
-bool Game::enqueue(Cell c) {
-    return schedule({c});
+bool Game::enqueue(ResidentId source, Cell c) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    return schedule(actor, {c});
 }
-bool Game::enqueueSocial(int i, bool joke) {
-    return i >= 0 && schedule({{}, i, joke});
+bool Game::enqueueSocial(ResidentId source, int i, bool joke) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    return i >= 0 && i < count() && schedule(actor, {{}, member(i).id, joke});
 }
-bool Game::socialize(int i, bool joke) {
-    if (working() || !size() || i < 0 || i >= count() || i == focus) return false;
-    if (!navigate({{}, i, joke})) {
-        message = "They are busy or out of reach.";
+bool Game::socialize(ResidentId source, int i, bool joke) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    if (actor.working() || !size() || i < 0 || i >= count() || member(i).id == actor.id) return false;
+    if (!navigate(actor, {{}, member(i).id, joke})) {
+        actor.message = "They are busy or out of reach.";
         return false;
     }
-    queue.clear();
+    actor.queue.clear();
     return true;
 }
-bool Game::interact(Cell c) {
-    if (working()) {
-        message = "Your resident is at work.";
+bool Game::interact(ResidentId source, Cell c) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    if (actor.working()) {
+        actor.message = "Your resident is at work.";
         return false;
     }
     if (!inside(c, size()) && !house.objectAt(c)) {
-        message = "Choose a spot on your lot.";
+        actor.message = "Choose a spot on your lot.";
         return false;
     }
-    if (navigate({c})) {
-        queue.clear();
+    if (navigate(actor, {c})) {
+        actor.queue.clear();
         return true;
     }
-    message = "No path. Check the doorway and furniture.";
+    actor.message = "No path. Check the doorway and furniture.";
     return false;
 }
 
@@ -893,7 +885,7 @@ void Resident::interrupt() {
     pending = Tool::Count;
     target = {-1, -1};
     useLeft = 0;
-    partner = -1;
+    partner = {};
     joking = false;
 }
 
@@ -922,56 +914,56 @@ std::optional<Cell> Game::groundTarget(Cell point) const {
 
 // Both player orders and autonomous choices use the same routes and reservations.
 // A failed search must leave the current action (and the other resident) intact.
-bool Game::navigate(Command cmd, bool fromAI) {
-    const auto* item = cmd.partner < 0 ? house.objectAt(cmd.at) : nullptr;
-    if (item && reserved(item->at)) return false;
+bool Game::navigate(Resident& actor, Command cmd, bool fromAI) {
+    const auto* item = !cmd.partner ? house.objectAt(cmd.at) : nullptr;
+    if (item && reserved(actor, item->at)) return false;
     Object companion{};
-    if (cmd.partner >= 0) {
+    if (cmd.partner) {
         const auto& other = member(cmd.partner);
         if (other.working() || other.busy() || (other.moving() && (fromAI || !other.exploring()))) return false;
         for (int i = 0; i < count(); ++i)
-            if (i != focus && member(i).partner == cmd.partner) return false;
+            if (member(i).id != actor.id && member(i).partner == cmd.partner) return false;
         cmd.at = {other.x, other.z};
         companion = {other.cell(), Tool::Count, 0};
     }
     ++stats.searches;
     if (house.metric) {
-        if (!navigateMetric(cmd.at, item, cmd.partner)) return false;
-    } else if (!navigateGrid(cmd.at, cmd.partner >= 0 ? &companion : item)) {
+        if (!navigateMetric(actor, cmd.at, item, indexOf(cmd.partner))) return false;
+    } else if (!navigateGrid(actor, cmd.at, cmd.partner ? &companion : item)) {
         return false;
     }
-    automatic = fromAI;
-    partner = cmd.partner;
-    joking = cmd.joke;
-    if (partner >= 0) {
-        auto& other = member(partner);
+    actor.automatic = fromAI;
+    actor.partner = cmd.partner;
+    actor.joking = cmd.joke;
+    if (actor.partner) {
+        auto& other = member(actor.partner);
         if (other.moving()) other.interrupt();
-        message = "Joining " + other.person.name + ".";
+        actor.message = "Joining " + other.person.name + ".";
     } else if (item) {
-        pending = item->type;
-        target = item->at;
-        message = std::string("Going to ") + label(pending) + ".";
+        actor.pending = item->type;
+        actor.target = item->at;
+        actor.message = std::string("Going to ") + label(actor.pending) + ".";
     } else {
-        message = "Walking...";
+        actor.message = "Walking...";
     }
-    if (!moving()) arrive();
+    if (!actor.moving()) arrive(actor);
     return true;
 }
 
 // A* to a destination or reachable interaction position.
-bool Game::navigateMetric(Cell goal, const Object* item, int partnerIndex) {
+bool Game::navigateMetric(Resident& actor, Cell goal, const Object* item, int partnerIndex) {
     // Four walking cells per tile along each axis. Keep the exact origin for
     // interrupted walks, and exact endpoints for queued orders in existing saves.
     const int width = size() * 4;
-    const Cell origin{x, z};
-    const int first = int(z * 4) * width + int(x * 4);
+    const Cell origin{actor.x, actor.z};
+    const int first = int(actor.z * 4) * width + int(actor.x * 4);
     auto point = [&](int index) -> Cell {
         if (index == first) return origin;
         return {(index % width + .5f) * .25f, (index / width + .5f) * .25f};
     };
     const auto available = [&](Cell p) {
         for (int i = 0; i < count(); ++i)
-            if (i != focus) {
+            if (member(i).id != actor.id) {
                 const auto& other = member(i);
                 Cell stop{other.x, other.z};
                 // A housemate called over by the player stops where they are.
@@ -984,8 +976,8 @@ bool Game::navigateMetric(Cell goal, const Object* item, int partnerIndex) {
     const bool walk = !item && partnerIndex < 0;
     if (walk && (!inside(goal, size()) || !available(goal) || !vacant(house, goal))) return false;
     if (walk && clearWalk(house, origin, goal)) {
-        interrupt();
-        if (separation(origin, goal) > .00001f) route.push_back({goal.x - .5f, goal.z - .5f});
+        actor.interrupt();
+        if (separation(origin, goal) > .00001f) actor.route.push_back({goal.x - .5f, goal.z - .5f});
         return true;
     }
     const auto heuristic = [&](Cell p) {
@@ -1032,7 +1024,7 @@ bool Game::navigateMetric(Cell goal, const Object* item, int partnerIndex) {
         }
     }
     if (destination < 0) return false;
-    interrupt();
+    actor.interrupt();
     std::vector<Cell> path;
     if (walk && separation(goal, point(destination)) > .00001f) path.push_back(goal);
     for (int step = destination; step != first; step = previous[step])
@@ -1046,21 +1038,21 @@ bool Game::navigateMetric(Cell goal, const Object* item, int partnerIndex) {
             next = path.back();
             path.pop_back();
         }
-        route.push_back({next.x - .5f, next.z - .5f});
+        actor.route.push_back({next.x - .5f, next.z - .5f});
         from = next;
     }
     return true;
 }
 
-bool Game::navigateGrid(Cell goal, const Object* object) {
+bool Game::navigateGrid(Resident& actor, Cell goal, const Object* object) {
     const int width = size();
     std::optional<Cell> destination;
-    const Cell start{static_cast<int>(x), static_cast<int>(z)};
+    const Cell start{static_cast<int>(actor.x), static_cast<int>(actor.z)};
     // Residents may pass through one another in a one-cell doorway, but cannot
     // claim the same destination or reserve the same furniture simultaneously.
     const auto available = [&](Cell here) {
         for (int i = 0; i < count(); ++i)
-            if (i != focus) {
+            if (member(i).id != actor.id) {
                 const auto& other = member(i);
                 if (other.cell() == here || (other.moving() && other.route.back() == here)) return false;
             }
@@ -1089,43 +1081,46 @@ bool Game::navigateGrid(Cell goal, const Object* object) {
         }
     }
     if (!destination) return false;
-    interrupt();
+    actor.interrupt();
     for (Cell step = *destination; step != start; step = previous[index(step)])
-        route.push_front(step);
-    if (x != start.x + 0.5 || z != start.z + 0.5) route.push_front(start);
+        actor.route.push_front(step);
+    if (actor.x != start.x + 0.5 || actor.z != start.z + 0.5) actor.route.push_front(start);
     return true;
 }
 
-bool Game::chooseActivity() {
+bool Game::chooseActivity(Resident& actor) {
     // Comfortable residents occasionally look for company or a hobby between walks.
-    const bool leisure = mode == Autonomy::Intelligent && randomUnit() < .35f;
-    const float play = urgency(fun, leisure ? 80.f : 70.f);
-    const float company = urgency(social, leisure ? 80.f : 70.f);
-    if (!play && !company && std::min({hunger, energy, hygiene, bladder}) >= 70) return false;
+    const bool leisure = actor.mode == Autonomy::Intelligent && actor.randomUnit() < .35f;
+    const float play = urgency(actor.fun, leisure ? 80.f : 70.f);
+    const float company = urgency(actor.social, leisure ? 80.f : 70.f);
+    if (!play && !company && std::min({actor.hunger, actor.energy, actor.hygiene, actor.bladder}) >= 70)
+        return false;
 
     struct Choice {
         Command command;
         float score;
     };
     std::vector<Choice> choices;
-    const Cell here{x, z};
+    const Cell here{actor.x, actor.z};
     for (const auto& item : house.objects) {
-        const float gain = benefit(*this, item.type, play, company);
-        if (gain <= 0 || reserved(item.at)) continue;
+        const float gain = benefit(actor, item.type, play, company);
+        if (gain <= 0 || reserved(actor, item.at)) continue;
         const Cell center = centerOf(item);
         choices.push_back({{house.metric ? center : item.at}, gain / (1 + separation(here, center))});
     }
-    if (mode == Autonomy::Intelligent && (company || play)) {
+    if (actor.mode == Autonomy::Intelligent && (company || play)) {
         for (int i = 0; i < count(); ++i) {
             const auto& other = member(i);
-            if (i == focus || other.mode != Autonomy::Intelligent || other.working() || other.moving() ||
-                other.busy() || other.queued() ||
+            if (member(i).id == actor.id || other.mode != Autonomy::Intelligent || other.working() ||
+                other.moving() || other.busy() || other.queued() ||
                 std::min({other.hunger, other.energy, other.hygiene, other.bladder}) < 35)
                 continue;
-            const bool joke = play > company || (play && randomUnit() < .5f);
+            const bool joke = play > company || (play && actor.randomUnit() < .5f);
             const float gain = company * 45 + (joke ? play * 30 : 0);
-            const float affinity = (person.trait == 1 ? 1.5f : 1.f) + friendship(i) * .0025f;
-            choices.push_back({{{}, i, joke}, gain * affinity / (1 + separation(here, {other.x, other.z}))});
+            const float affinity =
+                (actor.person.trait == 1 ? 1.5f : 1.f) + this->affinity(actor.id, member(i).id) * .0025f;
+            choices.push_back(
+                {{{}, member(i).id, joke}, gain * affinity / (1 + separation(here, {other.x, other.z}))});
         }
     }
     // Try the strongest offers first. Bound path searches even on a lot full of
@@ -1134,16 +1129,20 @@ bool Game::chooseActivity() {
     std::stable_sort(choices.begin(), choices.end(),
                      [](const auto& a, const auto& b) { return a.score > b.score; });
     for (size_t i = 0; i < choices.size() && i < 8; ++i)
-        if (navigate(choices[i].command, true)) return true;
-        else ++stats.retries;
+        if (navigate(actor, choices[i].command, true))
+            return true;
+        else
+            ++stats.retries;
     return false;
 }
 
-bool Game::wander() {
+bool Game::wander(Resident& actor) {
     // The lot bounds the resident's home range. Favor rooms, then try the yard
     // and nearby tiles so an inaccessible house doesn't strand anyone outside.
-    const auto sample = [&](int count) { return std::uniform_int_distribution<int>(0, count - 1)(random); };
-    const bool indoors = randomUnit() < (person.trait == 2 ? .55f : .8f);
+    const auto sample = [&](int count) {
+        return std::uniform_int_distribution<int>(0, count - 1)(actor.random);
+    };
+    const bool indoors = actor.randomUnit() < (actor.person.trait == 2 ? .55f : .8f);
     for (int attempt = 0; attempt < 8; ++attempt) {
         Cell tile;
         if (indoors && attempt < 4 && !house.floors.empty()) {
@@ -1151,140 +1150,147 @@ bool Game::wander() {
         } else if (indoors && attempt < 4 && !house.regions.empty()) {
             const auto& r = house.regions[sample(int(house.regions.size()))];
             if (r.type != Tool::Room && r.type != Tool::Floor) continue;
-            tile = {std::floor(r.at.x + randomUnit() * r.width), std::floor(r.at.z + randomUnit() * r.depth)};
+            tile = {std::floor(r.at.x + actor.randomUnit() * r.width),
+                    std::floor(r.at.z + actor.randomUnit() * r.depth)};
         } else if (attempt < 6) {
             tile = {sample(size()), sample(size())};
         } else {
-            tile = neighbor(cell(), sample(4));
+            tile = neighbor(actor.cell(), sample(4));
         }
         const Cell center{tile.x + .5f, tile.z + .5f};
-        if (!inside(tile, size()) || separation({x, z}, center) < (attempt < 6 ? 1.75f : .5f)) continue;
+        if (!inside(tile, size()) || separation({actor.x, actor.z}, center) < (attempt < 6 ? 1.75f : .5f))
+            continue;
         const Cell destination = house.metric ? center : tile;
-        if (!house.objectAt(destination) && navigate({destination}, true)) return true;
+        if (!house.objectAt(destination) && navigate(actor, {destination}, true)) return true;
     }
     return false;
 }
 
-void Game::arrive() {
-    if (partner >= 0) {
-        auto& other = member(partner);
-        if (other.working() || other.busy() || other.moving() || !canTalk(house, *this, other)) {
-            interrupt();
-            message = "Conversation interrupted.";
+void Game::arrive(Resident& actor) {
+    if (actor.partner) {
+        auto& other = member(actor.partner);
+        if (other.working() || other.busy() || other.moving() || !canTalk(house, actor, other)) {
+            actor.interrupt();
+            actor.message = "Conversation interrupted.";
             return;
         }
-        yaw = float(std::atan2(other.x - x, other.z - z));
-        other.yaw = float(std::atan2(x - other.x, z - other.z));
-        useLeft = joking ? 8 : 15;
-        message = actionName() + " with " + other.person.name + ".";
+        actor.yaw = float(std::atan2(other.x - actor.x, other.z - actor.z));
+        other.yaw = float(std::atan2(actor.x - other.x, actor.z - other.z));
+        actor.useLeft = actor.joking ? 8 : 15;
+        actor.message = actor.actionName() + " with " + other.person.name + ".";
         return;
     }
-    const auto* item = house.atAnchor(target);
+    const auto* item = house.atAnchor(actor.target);
     if (!item) {
-        message = "Arrived.";
+        actor.message = "Arrived.";
         // Three seconds at normal speed, varied by +/-40% as in AniBehavior.
-        autonomyDelay = automatic ? 9 * (.6f + .8f * randomUnit()) : 15;
-        automatic = false;
+        actor.autonomyDelay = actor.automatic ? 9 * (.6f + .8f * actor.randomUnit()) : 15;
+        actor.automatic = false;
         return;
     }
-    const Cell span = footprint(pending, item->rotation);
-    yaw = static_cast<float>(std::atan2(target.x + span.x * 0.5 - x, target.z + span.z * 0.5 - z));
-    const Item& definition = catalog[static_cast<int>(pending)];
-    useLeft = definition.minutes;
-    message = std::string(definition.activity) + "...";
+    const Cell span = footprint(actor.pending, item->rotation);
+    actor.yaw = static_cast<float>(
+        std::atan2(actor.target.x + span.x * 0.5 - actor.x, actor.target.z + span.z * 0.5 - actor.z));
+    const Item& definition = catalog[static_cast<int>(actor.pending)];
+    actor.useLeft = definition.minutes;
+    actor.message = std::string(definition.activity) + "...";
 }
 
-void Game::finishUse() {
-    switch (pending) {
+void Game::finishUse(Resident& actor) {
+    switch (actor.pending) {
     case Tool::Bed:
-        energy = 100;
-        message = "Rested up.";
+        actor.energy = 100;
+        actor.message = "Rested up.";
         break;
     case Tool::Fridge:
-        hunger = 100;
-        message = "Enjoyed a meal.";
+        actor.hunger = 100;
+        actor.message = "Enjoyed a meal.";
         break;
     case Tool::Shower:
-        hygiene = 100;
-        message = "Fresh and clean.";
+        actor.hygiene = 100;
+        actor.message = "Fresh and clean.";
         break;
     case Tool::Sofa:
-        energy = std::min(energy + 25, 100.f);
-        fun = std::min(fun + 50, 100.f);
-        message = "Relaxed on the sofa.";
+        actor.energy = std::min(actor.energy + 25, 100.f);
+        actor.fun = std::min(actor.fun + 50, 100.f);
+        actor.message = "Relaxed on the sofa.";
         break;
     case Tool::Desk:
-        fun = 100;
-        social = std::min(100.f, social + 35);
-        message = "Finished a sketch.";
+        actor.fun = 100;
+        actor.social = std::min(100.f, actor.social + 35);
+        actor.message = "Finished a sketch.";
         break;
     case Tool::Plant:
-        fun = std::min(fun + 15, 100.f);
-        message = "Watered the plant.";
+        actor.fun = std::min(actor.fun + 15, 100.f);
+        actor.message = "Watered the plant.";
         break;
     case Tool::Toilet:
-        bladder = 100;
-        message = "Feeling relieved.";
+        actor.bladder = 100;
+        actor.message = "Feeling relieved.";
         break;
     case Tool::Table:
     case Tool::Counter:
-        hunger = 100;
-        message = "Enjoyed a fresh meal.";
+        actor.hunger = 100;
+        actor.message = "Enjoyed a fresh meal.";
         break;
     case Tool::Chair:
-        energy = std::min(100.f, energy + 20);
-        message = "Took a break.";
+        actor.energy = std::min(100.f, actor.energy + 20);
+        actor.message = "Took a break.";
         break;
     case Tool::Sink:
-        hygiene = std::min(100.f, hygiene + 40);
-        message = "Washed hands.";
+        actor.hygiene = std::min(100.f, actor.hygiene + 40);
+        actor.message = "Washed hands.";
         break;
     case Tool::Lamp:
     case Tool::Bookcase:
-        fun = std::min(100.f, fun + (person.trait == 0 ? 70 : 50));
-        message = "Enjoyed a story.";
+        actor.fun = std::min(100.f, actor.fun + (actor.person.trait == 0 ? 70 : 50));
+        actor.message = "Enjoyed a story.";
         break;
     case Tool::Dresser:
-        person.outfitStyle = (person.outfitStyle + 1) % 3;
-        message = "Changed clothes.";
+        actor.person.outfitStyle = (actor.person.outfitStyle + 1) % 3;
+        actor.message = "Changed clothes.";
         break;
     case Tool::Tree:
     case Tool::Flowers:
-        fun = std::min(100.f, fun + 25);
-        message = "Enjoyed the garden.";
+        actor.fun = std::min(100.f, actor.fun + 25);
+        actor.message = "Enjoyed the garden.";
         break;
     default:
-        if (partner >= 0) {
-            auto& other = member(partner);
-            int gain = (joking ? 9 : 12) + (person.trait == 1 ? 4 : 0);
-            friends[focus][partner] = friends[partner][focus] = std::min(100, friendship(partner) + gain);
-            for (auto* r : {static_cast<Resident*>(this), &other}) {
+        if (actor.partner) {
+            auto& other = member(actor.partner);
+            int gain = (actor.joking ? 9 : 12) + (actor.person.trait == 1 ? 4 : 0);
+            friends[std::minmax(actor.id, actor.partner)] =
+                std::min(100, affinity(actor.id, actor.partner) + gain);
+            for (auto* r : {&actor, &other}) {
                 r->social = std::min(100.f, r->social + 45);
-                if (joking) r->fun = std::min(100.f, r->fun + 30);
+                if (actor.joking) r->fun = std::min(100.f, r->fun + 30);
             }
-            message =
-                "Friendship with " + other.person.name + " is now " + std::to_string(friendship(partner)) + ".";
-            partner = -1;
-            joking = false;
+            actor.message = "Friendship with " + other.person.name + " is now " +
+                            std::to_string(affinity(actor.id, actor.partner)) + ".";
+            actor.partner = {};
+            actor.joking = false;
         } else
-            message = "Arrived.";
+            actor.message = "Arrived.";
         break;
     }
-    pending = Tool::Count;
-    target = {-1, -1};
-    automatic = false;
-    autonomyDelay = 20;
+    actor.pending = Tool::Count;
+    actor.target = {-1, -1};
+    actor.automatic = false;
+    actor.autonomyDelay = 20;
 }
 
-bool Game::hire(int index) {
-    if (working()) {
-        message = "Finish the shift before switching jobs.";
+bool Game::hire(ResidentId source, int index) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    if (actor.working()) {
+        actor.message = "Finish the shift before switching jobs.";
         return false;
     }
-    if (!size() || index < 0 || index >= static_cast<int>(careers.size()) || career == index) return false;
-    career = index;
-    shifts = level = 0;
-    message = std::string("Hired as a ") + careers[career].name + "!";
+    if (!size() || index < 0 || index >= static_cast<int>(careers.size()) || actor.career == index)
+        return false;
+    actor.career = index;
+    actor.shifts = actor.level = 0;
+    actor.message = std::string("Hired as a ") + careers[actor.career].name + "!";
     return true;
 }
 
@@ -1292,38 +1298,40 @@ int Resident::hourlyPay() const {
     return career < 0 ? 0 : careers[career].hourly[level];
 }
 
-bool Game::work() {
-    if (career < 0) {
-        message = "Choose a career first.";
+bool Game::work(ResidentId source) {
+    if (indexOf(source) < 0) return false;
+    auto& actor = member(source);
+    if (actor.career < 0) {
+        actor.message = "Choose a career first.";
         return false;
     }
-    if (working() || workedToday()) {
-        message = working() ? "Already at work." : "Next shift available tomorrow.";
+    if (actor.working() || (actor.lastShift == day)) {
+        actor.message = actor.working() ? "Already at work." : "Next shift available tomorrow.";
         return false;
     }
-    if (funds > balanceLimit(*this) - hourlyPay() * careers[career].hours) {
-        message = "Spend some household funds before the next shift.";
+    if (funds > balanceLimit(*this) - actor.hourlyPay() * careers[actor.career].hours) {
+        actor.message = "Spend some household funds before the next shift.";
         return false;
     }
-    interrupt();
-    queue.clear();
-    lastShift = day;
-    workLeft = careers[career].hours * 60;
-    message = "At work. Speed up time to finish sooner.";
+    actor.interrupt();
+    actor.queue.clear();
+    actor.lastShift = day;
+    actor.workLeft = careers[actor.career].hours * 60;
+    actor.message = "At work. Speed up time to finish sooner.";
     return true;
 }
 
-void Game::finishShift() {
-    const int pay = hourlyPay() * careers[career].hours;
+void Game::finishShift(Resident& actor) {
+    const int pay = actor.hourlyPay() * careers[actor.career].hours;
     funds += pay;
-    earned += pay;
-    ++shifts;
-    message = "Shift complete! +$" + std::to_string(pay);
-    if (level < 2 && shifts % 3 == 0) {
-        ++level;
-        message += " Promoted to $" + std::to_string(hourlyPay()) + "/hr.";
+    actor.earned += pay;
+    ++actor.shifts;
+    actor.message = "Shift complete! +$" + std::to_string(pay);
+    if (actor.level < 2 && actor.shifts % 3 == 0) {
+        ++actor.level;
+        actor.message += " Promoted to $" + std::to_string(actor.hourlyPay()) + "/hr.";
     }
-    autonomyDelay = 15;
+    actor.autonomyDelay = 15;
 }
 
 void Game::tick(double seconds) {
@@ -1335,25 +1343,21 @@ void Game::tick(double seconds) {
         ++day;
         minute -= 1440;
     }
-    const int original = focus;
-    for (int i = 0; i < count(); ++i) {
-        select(i);
-        tickResident(elapsed);
-    }
-    select(original);
+    for (int i = 0; i < count(); ++i)
+        tickResident(member(i), elapsed);
 }
 
-void Game::tickResident(double elapsed) {
+void Game::tickResident(Resident& actor, double elapsed) {
     const auto decay = [&](float& need, double minutes, double hourly) {
         need = static_cast<float>(std::max(0.0, need - minutes * hourly / 60));
     };
     const auto advance = [&](double minutes) {
-        decay(hunger, minutes, 6);
-        decay(energy, minutes, person.trait == 2 ? 4 : 5);
-        decay(hygiene, minutes, 4);
-        decay(fun, minutes, 3);
-        decay(bladder, minutes, 7);
-        decay(social, minutes, 3);
+        decay(actor.hunger, minutes, 6);
+        decay(actor.energy, minutes, actor.person.trait == 2 ? 4 : 5);
+        decay(actor.hygiene, minutes, 4);
+        decay(actor.fun, minutes, 3);
+        decay(actor.bladder, minutes, 7);
+        decay(actor.social, minutes, 3);
     };
 
     // Account for each event boundary, even if a single fast-forward frame spans
@@ -1367,74 +1371,75 @@ void Game::tickResident(double elapsed) {
         return step;
     };
     while (remaining > 0) {
-        if (working()) {
-            const double attended = consume(workLeft);
-            decay(energy, attended, 1.5);
-            decay(fun, attended, 2);
-            if (!working()) finishShift();
+        if (actor.working()) {
+            const double attended = consume(actor.workLeft);
+            decay(actor.energy, attended, 1.5);
+            decay(actor.fun, attended, 2);
+            if (!actor.working()) finishShift(actor);
             continue;
         }
-        if (busy()) {
-            if (partner >= 0 && (member(partner).working() || member(partner).busy() ||
-                                 member(partner).moving() || !canTalk(house, *this, member(partner)))) {
-                interrupt();
-                message = "Conversation interrupted.";
+        if (actor.busy()) {
+            if (actor.partner &&
+                (member(actor.partner).working() || member(actor.partner).busy() ||
+                 member(actor.partner).moving() || !canTalk(house, actor, member(actor.partner)))) {
+                actor.interrupt();
+                actor.message = "Conversation interrupted.";
                 continue;
             }
-            consume(useLeft);
-            if (!busy()) finishUse();
+            consume(actor.useLeft);
+            if (!actor.busy()) finishUse(actor);
             continue;
         }
-        if (!moving()) {
-            if (!queue.empty()) {
-                const auto cmd = queue.front();
-                queue.pop_front();
-                if (!navigate(cmd)) message = "Skipped an unavailable action.";
+        if (!actor.moving()) {
+            if (!actor.queue.empty()) {
+                const auto cmd = actor.queue.front();
+                actor.queue.pop_front();
+                if (!navigate(actor, cmd)) actor.message = "Skipped an unavailable action.";
                 continue;
             }
             bool inConversation = false;
             for (int i = 0; i < count(); ++i)
-                if (member(i).partner == focus) inConversation = true;
+                if (member(i).partner == actor.id) inConversation = true;
             if (inConversation) {
                 advance(remaining);
                 return;
             }
-            if (mode == Autonomy::Off) {
-                autonomyDelay = std::max(0.0, autonomyDelay - remaining);
+            if (actor.mode == Autonomy::Off) {
+                actor.autonomyDelay = std::max(0.0, actor.autonomyDelay - remaining);
                 advance(remaining);
                 return;
             }
-            if (autonomyDelay > 0) {
-                consume(autonomyDelay);
+            if (actor.autonomyDelay > 0) {
+                consume(actor.autonomyDelay);
                 continue;
             }
-            if (chooseActivity() || (mode == Autonomy::Intelligent && wander())) continue;
-            autonomyDelay = 20;
+            if (chooseActivity(actor) || (actor.mode == Autonomy::Intelligent && wander(actor))) continue;
+            actor.autonomyDelay = 20;
             continue;
         }
-        const double dx = route.front().x + 0.5 - x;
-        const double dz = route.front().z + 0.5 - z;
+        const double dx = actor.route.front().x + 0.5 - actor.x;
+        const double dz = actor.route.front().z + 0.5 - actor.z;
         const double distance = std::hypot(dx, dz);
-        if (distance > 0) yaw = static_cast<float>(std::atan2(dx, dz));
+        if (distance > 0) actor.yaw = static_cast<float>(std::atan2(dx, dz));
         if (distance > remaining) {
-            x += dx * remaining / distance;
-            z += dz * remaining / distance;
+            actor.x += dx * remaining / distance;
+            actor.z += dz * remaining / distance;
             advance(remaining);
             return;
         }
-        x = route.front().x + 0.5;
-        z = route.front().z + 0.5;
-        route.pop_front();
+        actor.x = actor.route.front().x + 0.5;
+        actor.z = actor.route.front().z + 0.5;
+        actor.route.pop_front();
         advance(distance);
         remaining -= distance;
-        if (!moving()) arrive();
+        if (!actor.moving()) arrive(actor);
     }
 }
 
 bool Game::valid() const {
     const int n = size();
     if (!n || day < 1 || day > 10'000'000 || speed < 0 || speed > 3 || !(minute >= 0 && minute < 1440) ||
-        count() < 1 || count() > 4 || focus < 0 || focus >= count())
+        count() < 1 || count() > 4 || selected() < 0)
         return false;
     if (funds < 0 || funds > balanceLimit(*this)) return false;
 
@@ -1533,9 +1538,9 @@ bool Game::valid() const {
                             (r.mode == Autonomy::Basic && r.pending == Tool::Count)))
             return false;
         for (int j = 0; j < count(); ++j)
-            if (friends[i][j] < 0 || friends[i][j] > 100 || friends[i][j] != friends[j][i]) return false;
+            if (affinity(r.id, member(j).id) < 0 || affinity(r.id, member(j).id) > 100) return false;
         for (const auto& cmd : r.queue)
-            if (cmd.partner < -1 || cmd.partner >= count() || cmd.partner == i ||
+            if (cmd.partner.value < -1 || (cmd.partner && indexOf(cmd.partner) < 0) || cmd.partner == r.id ||
                 (!inside(cmd.at, n) && !house.objectAt(cmd.at)))
                 return false;
         Cell previous = house.metric ? Cell{r.x, r.z} : r.cell();
@@ -1556,8 +1561,8 @@ bool Game::valid() const {
             if (!reachable) return false;
             previous = step;
         }
-        if (r.partner < -1 || r.partner >= count() || r.partner == i) return false;
-        if (r.partner >= 0) {
+        if (r.partner.value < -1 || (r.partner && indexOf(r.partner) < 0) || r.partner == r.id) return false;
+        if (r.partner) {
             if ((!r.moving() && !r.busy()) || r.pending != Tool::Count || r.useLeft > (r.joking ? 8 : 15))
                 return false;
         } else if (r.pending == Tool::Count && r.busy())
@@ -1576,198 +1581,6 @@ bool Game::valid() const {
         for (int j = 0; j < i; ++j)
             if (r.target == member(j).target) return false;
     }
-    return true;
-}
-
-bool Game::save(const std::filesystem::path& path) {
-    message = "Could not save the household.";
-    if (!valid()) return false;
-    auto temporary = path;
-    temporary += ".tmp";
-    std::error_code ec;
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return false;
-    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out.imbue(std::locale::classic());
-    out << std::setprecision(std::numeric_limits<double>::max_digits10) << "DAYBLOOM 8\n"
-        << world << ' ' << lot << ' ' << funds << ' ' << day << ' ' << minute << ' ' << speed << '\n'
-        << house.metric << ' ' << house.regions.size() << '\n';
-    for (const auto& r : house.regions)
-        out << r.at.x << ' ' << r.at.z << ' ' << r.width << ' ' << r.depth << ' ' << int(r.type) << ' '
-            << r.finish << '\n';
-    out << house.floors.size() << '\n';
-    for (Cell c : house.floors)
-        out << c.x << ' ' << c.z << '\n';
-    out << house.walls.size() << '\n';
-    for (const Wall& w : house.walls)
-        out << w.at.x << ' ' << w.at.z << ' ' << w.alongX << ' ' << static_cast<int>(w.type) << ' ' << w.finish
-            << ' ' << w.length << ' ' << w.angle << '\n';
-    out << house.objects.size() << '\n';
-    for (const Object& o : house.objects)
-        out << o.at.x << ' ' << o.at.z << ' ' << assetKey(o.type) << ' ' << o.rotation << '\n';
-    out << house.surfaces.size() << '\n';
-    for (const auto& s : house.surfaces)
-        out << s.at.x << ' ' << s.at.z << ' ' << int(s.type) << ' ' << s.finish << '\n';
-    out << count() << ' ' << focus << '\n';
-    for (int i = 0; i < count(); ++i) {
-        const auto& r = member(i);
-        const auto& p = r.person;
-        out << std::quoted(p.name) << ' ' << (p.female ? "flor.ue5" : "elio.ue5") << ' ' << p.skin << ' '
-            << p.hair << ' ' << p.outfit << ' ' << p.studioModel << ' ' << p.hairStyle << ' ' << p.outfitStyle
-            << ' ' << p.build << ' ' << p.face << ' ' << p.trait << '\n'
-            << r.x << ' ' << r.z << ' ' << r.yaw << ' ' << r.hunger << ' ' << r.energy << ' ' << r.hygiene
-            << ' ' << r.fun << ' ' << r.bladder << ' ' << r.social << '\n'
-            << r.career << ' ' << r.level << ' ' << r.shifts << ' ' << r.workLeft << ' ' << r.lastShift << ' '
-            << r.earned << '\n'
-            << assetKey(r.pending) << ' ' << r.route.size() << '\n';
-        for (Cell c : r.route)
-            out << c.x << ' ' << c.z << '\n';
-        out << int(r.mode) << ' ' << r.autonomyDelay << ' ' << r.useLeft << ' ' << r.target.x << ' '
-            << r.target.z << ' ' << r.partner << ' ' << r.joking << ' ' << r.queue.size() << '\n'
-            << r.automatic << ' ' << r.random << '\n';
-        for (auto cmd : r.queue)
-            out << cmd.at.x << ' ' << cmd.at.z << ' ' << cmd.partner << ' ' << cmd.joke << '\n';
-        for (int j = 0; j < count(); ++j)
-            out << friends[i][j] << ' ';
-        out << '\n';
-    }
-    out << "END\n";
-    out.close();
-    if (out) std::filesystem::rename(temporary, path, ec);
-    if (!out || ec) {
-        std::filesystem::remove(temporary, ec);
-        return false;
-    }
-    message = "Household saved.";
-    return true;
-}
-
-bool Game::load(const std::filesystem::path& path) {
-    message = "Save unavailable or invalid.";
-    std::error_code ec;
-    if (std::filesystem::file_size(path, ec) > 4 * 1024 * 1024 || ec) return false;
-    std::ifstream in(path, std::ios::binary);
-    in.imbue(std::locale::classic());
-    Game g;
-    std::string tag;
-    int version;
-    if (!(in >> tag >> version) || tag != "DAYBLOOM" || version < 1 || version > 8) return false;
-    if (version < 4) {
-        if (!(in >> std::quoted(g.person.name) >> g.person.female >> g.person.skin >> g.person.hair >>
-              g.person.outfit))
-            return false;
-        if (version >= 2 && !(in >> g.person.studioModel)) return false;
-        if (!(in >> g.world >> g.lot >> g.funds >> g.day >> g.minute >> g.speed >> g.x >> g.z >> g.yaw >>
-              g.hunger >> g.energy >> g.hygiene >> g.fun >> g.career >> g.level >> g.shifts >> g.workLeft >>
-              g.lastShift))
-            return false;
-    } else if (!(in >> g.world >> g.lot >> g.funds >> g.day >> g.minute >> g.speed))
-        return false;
-    const int n = g.size();
-    if (!n) return false;
-    const auto readCount = [&](auto& entries, int limit) {
-        int count;
-        if (!(in >> count) || count < 0 || count > limit) return false;
-        entries.resize(count);
-        return true;
-    };
-    if (version >= 5) {
-        if (!(in >> g.house.metric) || !readCount(g.house.regions, 4096)) return false;
-        for (auto& r : g.house.regions) {
-            int t;
-            if (!(in >> r.at.x >> r.at.z >> r.width >> r.depth >> t >> r.finish)) return false;
-            r.type = static_cast<Tool>(t);
-        }
-    }
-    if (!readCount(g.house.floors, n * n)) return false;
-    for (Cell& c : g.house.floors)
-        if (!(in >> c.x >> c.z)) return false;
-    if (!readCount(g.house.walls, g.house.metric ? 8192 : 2 * n * (n + 1))) return false;
-    int tool;
-    for (Wall& w : g.house.walls) {
-        if (!(in >> w.at.x >> w.at.z >> w.alongX >> tool)) return false;
-        w.type = static_cast<Tool>(tool);
-        if (version >= 4 && !(in >> w.finish)) return false;
-        if (version >= 5 && !(in >> w.length >> w.angle)) return false;
-    }
-    if (!readCount(g.house.objects, g.house.metric ? 4096 : n * n)) return false;
-    for (Object& o : g.house.objects) {
-        if (!(in >> o.at.x >> o.at.z)) return false;
-        if (version >= 7) {
-            if (!readAsset(in, o.type)) return false;
-        } else {
-            if (!(in >> tool)) return false;
-            o.type = static_cast<Tool>(tool);
-        }
-        if (!(in >> o.rotation) || (version < 6 && o.rotation > 23)) return false;
-    }
-    if (version >= 4) {
-        if (!readCount(g.house.surfaces, 2 * n * n)) return false;
-        for (auto& s : g.house.surfaces) {
-            if (!(in >> s.at.x >> s.at.z >> tool >> s.finish)) return false;
-            s.type = static_cast<Tool>(tool);
-        }
-        if (!(in >> g.residents >> g.focus) || g.residents < 1 || g.residents > 4 || g.focus < 0 ||
-            g.focus >= g.residents)
-            return false;
-    }
-    for (int i = 0; i < g.count(); ++i) {
-        auto& r = g.member(i);
-        if (version >= 4) {
-            auto& p = r.person;
-            if (!(in >> std::quoted(p.name))) return false;
-            if (version >= 7) {
-                std::string profile;
-                if (!(in >> profile) || (profile != "flor.ue5" && profile != "elio.ue5")) return false;
-                p.female = profile == "flor.ue5";
-            } else if (!(in >> p.female))
-                return false;
-            if (!(in >> p.skin >> p.hair >> p.outfit >> p.studioModel >> p.hairStyle >> p.outfitStyle >>
-                  p.build >> p.face >> p.trait >> r.x >> r.z >> r.yaw >> r.hunger >> r.energy >> r.hygiene >>
-                  r.fun >> r.bladder >> r.social >> r.career >> r.level >> r.shifts >> r.workLeft >>
-                  r.lastShift >> r.earned))
-                return false;
-        }
-        if (version >= 7) {
-            if (!readAsset(in, r.pending)) return false;
-        } else {
-            if (!(in >> tool)) return false;
-            r.pending = tool == (version < 4 ? 12 : noActivity) ? Tool::Count : static_cast<Tool>(tool);
-        }
-        if (!readCount(r.route, g.house.metric ? 16 * n * n + 1 : n * n)) return false;
-        for (Cell& c : r.route)
-            if (!(in >> c.x >> c.z)) return false;
-        // Versions 3-7 stored Auto care as 0 (Off) or 1 (Basic).
-        int mode = 0;
-        if (version >= 3) {
-            if (!(in >> mode >> r.autonomyDelay >> r.useLeft >> r.target.x >> r.target.z) || mode < 0 ||
-                mode > (version >= 8 ? 2 : 1))
-                return false;
-        } else if (g.moving() && isFurniture(g.pending) && inside(g.route.back(), n)) {
-            // Older saves stored only the item type and the resident's approach cell.
-            for (const auto& item : g.house.objects) {
-                if (item.type == g.pending && inside(item.at, n) && adjacentTo(g.house, g.route.back(), item)) {
-                    g.target = item.at;
-                    break;
-                }
-            }
-        }
-        r.mode = static_cast<Autonomy>(mode);
-        if (version < 8) r.random = residentRandom(g.world, g.lot, i);
-        if (version >= 4) {
-            if (!(in >> r.partner >> r.joking) || !readCount(r.queue, 6)) return false;
-            if (version >= 8 && !(in >> r.automatic >> r.random)) return false;
-            for (auto& cmd : r.queue)
-                if (!(in >> cmd.at.x >> cmd.at.z >> cmd.partner >> cmd.joke)) return false;
-            for (int j = 0; j < g.count(); ++j)
-                if (!(in >> g.friends[i][j])) return false;
-        }
-    }
-    if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;
-    *this = std::move(g);
-    message = version < 8 ? "Choose AI / Intelligent for each resident to let them explore."
-                          : "Welcome home, " + person.name + "!";
     return true;
 }
 

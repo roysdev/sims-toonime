@@ -77,7 +77,7 @@ void App::smoke(const fs::path& directory) {
     require(creatorZoom > 2);
     capture("face");
     auto checkHead = [&](const char* shot) {
-        Character original = game.person;
+        Character original = game.current().person;
         if (!models.available(original.female)) return;
         auto resident = [&] {
             std::vector<Vertex> vertices;
@@ -106,7 +106,7 @@ void App::smoke(const fs::path& directory) {
         std::vector<Vertex> portrait;
         auto atlas = models.portrait(portrait, original);
         require(!atlas.pixels.empty() && portrait.size() == initial.size() && crown(portrait) == height);
-        game.person.face = 2;
+        game.current().person.face = 2;
         auto round = resident();
         require(round.size() == initial.size());
         bool jawChanged = false;
@@ -116,33 +116,33 @@ void App::smoke(const fs::path& directory) {
                 jawChanged = true;
             }
         require(jawChanged);
-        game.person.hairStyle = 3;
+        game.current().person.hairStyle = 3;
         require(crown(resident()) > height + .02f);
-        game.person.hair = original.female ? 3 : 4;
-        game.person.skin = original.female ? 4 : 0;
+        game.current().person.hair = original.female ? 3 : 4;
+        game.current().person.skin = original.female ? 4 : 0;
         capture(shot);
-        game.person = original;
+        game.current().person = original;
     };
     checkHead("flor-custom");
     click(cx + 475, cy - 315);
     click(cx - 330, cy - 76);
     require(creatorTab == 1);
     capture("wardrobe");
-    auto originalLook = game.person;
-    game.person.hairStyle = 1;
-    game.person.outfitStyle = 2;
-    game.person.outfit = 3;
+    auto originalLook = game.current().person;
+    game.current().person.hairStyle = 1;
+    game.current().person.outfitStyle = 2;
+    game.current().person.outfit = 3;
     capture("variation");
-    game.person = originalLook;
+    game.current().person = originalLook;
     click(cx - 467, cy - 76);
     click(cx - 360, cy - 209);
     Input type;
     type.letters = "Maya";
     frame(w, h, type, 0);
-    require(game.person.name == "Maya");
-    game.person.name = "Flor";
+    require(game.current().person.name == "Maya");
+    game.current().person.name = "Flor";
     click(cx - 176, cy - 145);
-    require(!game.person.female);
+    require(!game.current().person.female);
     capture("creator-male");
     creatorZoom = 4.3f;
     capture("elio-face");
@@ -428,9 +428,9 @@ void App::smoke(const fs::path& directory) {
     require(dialog == Dialog::Jobs);
     capture("careers");
     click(cx + 185, cy + 125);
-    require(game.career == 2);
+    require(game.current().career == 2);
     click(cx + 437, ui.h - 50);
-    require(game.working());
+    require(game.current().working());
     game.speed = 3;
     frame(w, h, {}, 8.1);
     require(game.funds == 13400);
@@ -441,16 +441,16 @@ void App::smoke(const fs::path& directory) {
     capture("actions");
     click(actionCenter.x, actionCenter.y - 74);
     require(!contextTarget);
-    for (int i = 0; i < 100 && game.moving(); ++i)
+    for (int i = 0; i < 100 && game.current().moving(); ++i)
         frame(w, h, {}, .1);
-    require(game.activity() == Tool::Fridge);
+    require(game.current().activity() == Tool::Fridge);
     until = 0;
     capture("meal");
     frame(w, h, {}, 7.1);
-    require(game.hunger > 98);
-    require(game.autonomy() == Autonomy::Intelligent);
+    require(game.current().hunger > 98);
+    require(game.current().autonomy() == Autonomy::Intelligent);
     click(98, 160);
-    require(game.autonomy() == Autonomy::Basic);
+    require(game.current().autonomy() == Autonomy::Basic);
     key(GLFW_KEY_ESCAPE);
     require(dialog == Dialog::Pause);
     capture("pause");
@@ -460,7 +460,7 @@ void App::smoke(const fs::path& directory) {
     game = Game{};
     go(Screen::Home);
     click(ui.w * .072f + 175, cy + 22);
-    require(screen == Screen::Live && game.funds == 13400 && game.autonomy() == Autonomy::Basic);
+    require(screen == Screen::Live && game.funds == 13400 && game.current().autonomy() == Autonomy::Basic);
     const auto started = glfwGetTime();
     for (int i = 0; i < 60; ++i) {
         glfwPollEvents();
@@ -470,17 +470,17 @@ void App::smoke(const fs::path& directory) {
         << "60 Live frames took " << glfwGetTime() - started << " seconds\n";
     game.minute = 21 * 60;
     click(98, 160);
-    require(game.autonomy() == Autonomy::Off);
+    require(game.current().autonomy() == Autonomy::Off);
     worldClick({3.25f, .42f, 3.5f});
     require(contextTarget.has_value());
     click(actionCenter.x, actionCenter.y - 74);
-    for (int i = 0; i < 100 && game.moving(); ++i)
+    for (int i = 0; i < 100 && game.current().moving(); ++i)
         frame(w, h, {}, .1);
-    require(game.activity() == Tool::Bed);
+    require(game.current().activity() == Tool::Bed);
     until = 0;
     capture("night");
     game = Game{};
-    game.person.outfit = 2;
+    game.current().person.outfit = 2;
     go(Screen::Creator);
     click(cx + 446, cy + 286);
     require(game.count() == 2);
@@ -555,11 +555,11 @@ void App::smoke(const fs::path& directory) {
         }
         capture("exploring");
         click(98, 160);
-        require(game.autonomy() == Autonomy::Basic && !game.moving());
+        require(game.current().autonomy() == Autonomy::Basic && !game.current().moving());
         click(98, 160);
-        require(game.autonomy() == Autonomy::Off);
+        require(game.current().autonomy() == Autonomy::Off);
         click(98, 160);
-        require(game.autonomy() == Autonomy::Intelligent);
+        require(game.current().autonomy() == Autonomy::Intelligent);
         game = movedIn;
         until = 0;
         frame(w, h, {}, 0);
@@ -669,20 +669,20 @@ void App::smoke(const fs::path& directory) {
     key(GLFW_KEY_V);
     selectResident(0);
     click(cx - 563 + 174 + 60, ui.h - 184);
-    require(socialTarget == 1);
+    require(socialTarget == game.member(1).id);
     capture("friends");
     click(cx - 77, ui.h - 270);
-    require(game.socializing() || game.moving());
-    for (int i = 0; i < 150 && game.moving(); ++i)
+    require(game.current().socializing() || game.current().moving());
+    for (int i = 0; i < 150 && game.current().moving(); ++i)
         frame(w, h, {}, .1);
-    require(game.socializing());
+    require(game.current().socializing());
     require(game.enqueue({2, 3}));
     capture("chat");
     Input portraitClick;
     portraitClick.mouse = Point{cx - 563 + 49, ui.h - 143 + 49} * ui.scale;
     portraitClick.secondary = true;
     frame(w, h, portraitClick, 0);
-    require(followResident && glm::distance(pan, Point{game.x, game.z} - game.size() * .5f) < 1.5f);
+    require(followResident && glm::distance(pan, Point{game.current().x, game.current().z} - game.size() * .5f) < 1.5f);
     portraitClick.secondary = false;
     portraitClick.mouse = {w * .5f, h * .5f};
     portraitClick.dragging = true;
@@ -690,7 +690,7 @@ void App::smoke(const fs::path& directory) {
     frame(w, h, portraitClick, .02);
     require(!followResident);
     key(GLFW_KEY_F);
-    require(followResident);
+    require(followResident == game.selectedId());
     capture("eye-level");
     pitch = .53f;
     zoom = 3.3f;
@@ -709,7 +709,7 @@ void App::smoke(const fs::path& directory) {
     require(loaded.load(savePath) && loaded.count() == 2 && loaded.friendship(1) > 0);
     go(Screen::Creator);
     game = Game{};
-    game.person.outfit = 2;
+    game.current().person.outfit = 2;
     for (int i = 0; i < 3; i++)
         click(cx + 446, cy + 286);
     require(game.count() == 4);
@@ -790,12 +790,12 @@ void App::smoke(const fs::path& directory) {
     missing.load(renderer, directory / "missing-assets");
     require(!missing.available(true) && !missing.available(false));
     std::vector<Vertex> fallback;
-    require(missing.portrait(fallback, game.person).pixels.empty() && fallback.empty());
+    require(missing.portrait(fallback, game.current().person).pixels.empty() && fallback.empty());
     const auto legacy = directory / "legacy-v5.daybloom";
     std::ofstream(legacy) << "DAYBLOOM 5\n0 0 8000 1 600 1\n1 0\n0\n0\n1\n7 10 6 5\n0\n1 0\n"
                           << "\"Lia\" 1 0 2 1 1 1 2 0 0 0\n6.5 10.5 0 5 80 80 80 80 80\n-1 0 0 0 0 0\n"
                           << "6 0\n0 0 12 7 10 -1 0 0\n0\nEND\n";
-    require(game.load(legacy) && game.activity() == Tool::Fridge);
+    require(game.load(legacy) && game.current().activity() == Tool::Fridge);
     game.tick(5);
     require(game.build({Tool::Chair, {5, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
     auto retained = game;
@@ -809,26 +809,26 @@ void App::smoke(const fs::path& directory) {
             if (!isFurniture(type)) continue;
             game = Game{};
             require(game.buy(0, 0));
-            game.person.name = female ? "Flor" : "Elio";
-            game.person.female = female;
-            game.person.hair = female ? 0 : 1;
-            game.person.outfit = female ? 2 : 0;
-            game.person.skin = female ? 0 : 2;
+            game.current().person.name = female ? "Flor" : "Elio";
+            game.current().person.female = female;
+            game.current().person.hair = female ? 0 : 1;
+            game.current().person.outfit = female ? 2 : 0;
+            game.current().person.skin = female ? 0 : 2;
             require(game.build({type, {6, 6}, {}, rotationFromRadians(.40142573f), 0, true}));
             require(game.interact({6, 6}));
             if (type == Tool::Chair) {
                 game.tick(.35);
-                require(game.moving());
-                pan = {float(game.x) - 6, float(game.z) - 6};
+                require(game.current().moving());
+                pan = {float(game.current().x) - 6, float(game.current().z) - 6};
                 zoom = 4.1f;
                 pitch = .24f;
                 yaw = 1.97f;
                 animationTime = .15f;
                 capture(female ? "flor-walk" : "elio-walk");
             }
-            for (int k = 0; k < 150 && game.moving(); ++k)
+            for (int k = 0; k < 150 && game.current().moving(); ++k)
                 game.tick(.1);
-            require(game.activity() == type);
+            require(game.current().activity() == type);
             zoom = 4.4f;
             yaw = type == Tool::Bed ? .13f : 1.2f;
             pitch = type == Tool::Bed ? .93f : .23f;

@@ -87,7 +87,7 @@ void checkCatalog() {
 void checkFallback() {
     Game game;
     for (bool female : {true, false}) {
-        game.person.female = female;
+        game.current().person.female = female;
         std::vector<Vertex> mesh;
         drawScene(mesh, game, {.creator = true, .meshOnly = true});
         Bounds body;

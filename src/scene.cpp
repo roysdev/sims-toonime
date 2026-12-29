@@ -1964,7 +1964,7 @@ void drawScene(std::vector<Vertex>& vertices, const Game& game, const SceneOptio
             m.ring({0, -.019f, 0}, .749f, .749f, cream, 48, .018f);
             m.ring({0, 0, 0}, .684f, .684f, rgb(0xd2f3da), 48);
         }
-        if (!view.customModel) resident(m.local({}, yaw(view.creatorYaw)), game.person, view.seconds, false);
+        if (!view.customModel) resident(m.local({}, yaw(view.creatorYaw)), game.current().person, view.seconds, false);
         return;
     }
     if (game.size() <= 0) return;
