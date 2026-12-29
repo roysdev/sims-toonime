@@ -34,9 +34,11 @@ Walk orders select a tile center or a clear subcell on the clicked side. A\* sea
 
 Compare the [placement view](../large_assets/images/screenshots/placement.png) with the [approved concept](../large_assets/concepts/BuildModeConcept.png). The transparent cottage selects categories. The game draws its active outline.
 
-### 09:51 · Codex · Joined walls
+### 09:51 · Codex · Joined walls · `c90c48c`
 
 Straight, curved and diagonal runs share mitered corners. A wall ending on another wall forms a junction for detecting rooms. Compare the full and cutaway [playthrough views](Verification.md) for a continuous trim edge. Check the preview before confirming a new junction and the refund after undo.
+
+Compare the [full junction](../large_assets/images/screenshots/wall-joints.png) and [cutaway](../large_assets/images/screenshots/wall-joints-cutaway.png). A connecting endpoint closes a room. Two crossing segments alone do not.
 
 ### 10:05 · Claude Code · Camera and walk orders
 
