@@ -1,0 +1,21 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Configure Daybloom (x64)",
+            "type": "process",
+            "command": "cmake",
+            "args": ["-S", ".", "-B", "build", "-A", "x64"],
+            "problemMatcher": []
+        },
+        {
+            "label": "Build Daybloom (Debug x64)",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--build", "build", "--config", "Debug", "--target", "Daybloom", "--", "/m:1"],
+            "dependsOn": "Configure Daybloom (x64)",
+            "group": "build",
+            "problemMatcher": "$msCompile"
+        }
+    ]
+}

@@ -2,6 +2,8 @@
 
 Daybloom is an original single-player life sim built in C++20 and Vulkan. Create a household, choose a lot and build a one-storey home. In Live mode you can manage daily routines, make friends, take jobs and spend the income on your home. This is an early playable Windows x64 build.
 
+See the [development log](docs/Changes.md) for design decisions, changes and checks by session.
+
 ## Move in
 
 1. Open **Daybloom.exe**. Keep the `large_assets` and `shaders` folders beside it. The game needs a Vulkan-capable graphics driver.
@@ -51,6 +53,8 @@ Build mode pauses time. Placement is gridless by default. Drag **Room** from cor
 ## Build from source
 
 Use CMake 3.24 or newer, Visual Studio with Desktop development with C++, Git and the Vulkan SDK with `glslc`. The first configuration fetches pinned versions of GLFW, GLM, stb and tinygltf. Existing checkouts can be supplied through the corresponding `FETCHCONTENT_SOURCE_DIR_*` CMake variables.
+
+In VS Code on Windows, install the Microsoft C/C++ extension and open the repository folder. Choose **Daybloom (Debug x64)** in Run and Debug. **F5** configures CMake, builds and starts the debugger. **Ctrl+F5** runs the same build without debugging.
 
 ```powershell
 cmake -S . -B build -A x64
