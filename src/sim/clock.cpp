@@ -1,22 +1,16 @@
-#include "game.hpp"
+#include "rules.hpp"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace toon {
-namespace detail {
-bool canTalk(const House&, const Resident&, const Resident&);
-}
+using namespace detail;
 
 namespace {
-constexpr SimTime unit = 1000000; // one million subdivisions per game minute
-constexpr SimTime dayLength = unit * 1440;
-constexpr SimTime limit = dayLength * 10000000 - 1;
 SimTime duration(double minutes) {
-    return std::llround(minutes * unit);
+    return std::llround(minutes * oneMinute);
 }
 double minutes(SimTime t) {
-    return double(t) / unit;
+    return double(t) / oneMinute;
 }
 
 void decay(Resident& r, double dt) {
@@ -30,7 +24,7 @@ void decay(Resident& r, double dt) {
 }
 } // namespace
 SimTime Game::now() const {
-    return (day - 1) * dayLength + duration(minute);
+    return (day - 1) * oneDay + duration(minute);
 }
 void Game::tick(double seconds) {
     events.clear();
@@ -39,11 +33,11 @@ void Game::tick(double seconds) {
 }
 SimTime Game::requestTime(double seconds) {
     constexpr int rates[]{0, 3, 12, 60};
-    double wanted = std::min(seconds * rates[speed] * unit, double(limit - now())) + fraction;
+    double wanted = std::min(seconds * rates[speed] * oneMinute, double(lastInstant - now())) + fraction;
     const auto elapsed = std::llround(wanted);
     fraction = wanted - elapsed;
-    const auto end = std::min(limit, now() + backlog + elapsed);
-    auto target = std::min(now() + dayLength, end);
+    const auto end = std::min(lastInstant, now() + backlog + elapsed);
+    auto target = std::min(now() + oneDay, end);
     backlog = end - target;
     return target;
 }
@@ -60,7 +54,7 @@ void Game::dispatch() {
         auto& r = member(i);
         if (r.busy() && r.partner) {
             const auto& other = member(r.partner);
-            if (other.working() || other.busy() || other.moving() || !detail::canTalk(house, r, other)) {
+            if (other.working() || other.busy() || other.moving() || !canTalk(house, r, other)) {
                 r.interrupt();
                 r.message = "Conversation interrupted.";
                 events.push_back({now(), r.id, Outcome::Interrupted, r.message});
@@ -69,7 +63,7 @@ void Game::dispatch() {
         while (!r.working() && !r.moving() && !r.busy() && !r.queue.empty() && !listening(r)) {
             auto next = r.queue.front();
             r.queue.pop_front();
-            if (!navigate(r, next)) r.message = "Skipped an unavailable action.";
+            navigate(r, next); // An order that is no longer possible is skipped.
         }
     }
     for (int i = 0; i < count(); ++i) {
@@ -83,18 +77,18 @@ void Game::dispatch() {
 
 void Game::advanceTo(SimTime target) {
     events.clear();
-    if (!size() || target > limit) return;
+    if (!size() || target > lastInstant) return;
     SimTime time = now();
     while (time < target) {
         dispatch();
         updateDinner();
-        auto step = std::min(target - time, dayLength - time % dayLength);
-        constexpr SimTime startShift = 540 * unit;
-        if (time % dayLength < startShift) step = std::min(step, startShift - time % dayLength);
+        auto step = std::min(target - time, oneDay - time % oneDay);
+        constexpr SimTime startShift = 540 * oneMinute;
+        if (time % oneDay < startShift) step = std::min(step, startShift - time % oneDay);
         if (background) {
-            auto today = time % dayLength;
+            auto today = time % oneDay;
             for (int hour : {7, 12, 18, 22})
-                if (hour * 60 * unit > today) step = std::min(step, hour * 60 * unit - today);
+                if (hour * 60 * oneMinute > today) step = std::min(step, hour * 60 * oneMinute - today);
         }
         if (dinner.id.value) step = std::min(step, dinner.end - time);
         for (int i = 0; i < count(); ++i) {
@@ -140,8 +134,8 @@ void Game::advanceTo(SimTime target) {
                 decrement(r.autonomyDelay);
         }
         time += step;
-        day = int(time / dayLength) + 1;
-        minute = minutes(time % dayLength);
+        day = int(time / oneDay) + 1;
+        minute = minutes(time % oneDay);
         if (background)
             for (int i = 0; i < count(); ++i) {
                 auto& r = member(i);
@@ -177,7 +171,7 @@ void Game::advanceTo(SimTime target) {
                 arrive(r);
                 if (!r.busy()) events.push_back({time, r.id, Outcome::Arrived, r.message, automatic, action});
             }
-        if (time % dayLength == startShift) {
+        if (time % oneDay == startShift) {
             for (int i = 0; i < count(); ++i) {
                 auto& r = member(i);
                 if (r.dailyShift && !r.working() && r.lastShift != day && r.id != guest && r.id != departing)

@@ -44,6 +44,12 @@ void App::say(std::string value) {
     notice = std::move(value);
     until = now + 3;
 }
+// Shows how an order or edit turned out. Anything that went ahead still needs saving.
+bool App::report(const Result& result) {
+    dirty |= result.done;
+    say(result.message);
+    return result.done;
+}
 void App::go(Screen to) {
     showTown = showDecisions = false;
     if (to != Screen::Live) followResident = {};
@@ -155,11 +161,9 @@ void App::saveGame() {
         dialog = Dialog::SaveOver;
         return;
     }
-    if (town.save(savePath)) {
-        dirty = false;
-        overwrite = false;
-    }
-    say(game.current().message);
+    const auto saved = town.save(savePath);
+    if (saved) dirty = overwrite = false;
+    say(saved.message);
 }
 void App::menu() {
     ui.image(2, {0, 0, ui.w, ui.h});
@@ -184,7 +188,9 @@ void App::menu() {
     auto backup = savePath;
     backup += ".bak";
     if (option(257, "Continue", Style::Filled, fs::exists(savePath) || fs::exists(backup))) {
-        if (town.load(savePath) || town.recover(savePath)) {
+        auto opened = town.load(savePath);
+        if (!opened) opened = town.recover(savePath);
+        if (opened) {
             resetView();
             dirty = false;
             overwrite = false;
@@ -194,9 +200,8 @@ void App::menu() {
             collapsed = false;
             tool = Tool::Room;
             go(Screen::Live);
-        } else
-            game.current().message = "No usable household or backup.";
-        say(game.current().message);
+        }
+        say(opened.message);
     }
     if (option(323, "Concept art", Style::Plain)) {
         galleryPage = 2;
@@ -245,8 +250,11 @@ void App::chooseWorld() {
 }
 void App::moveIn(bool furnished) {
     Game next = game;
-    if (!next.buy(world, lot) || (furnished && !next.starter(true))) {
-        say(next.current().message);
+    auto ready = next.buy(world, lot);
+    const std::string welcome = ready.message;
+    if (ready && furnished) ready = next.starter(true);
+    if (!ready) {
+        say(ready.message);
         return;
     }
     game = std::move(next);
@@ -258,7 +266,7 @@ void App::moveIn(bool furnished) {
     query.clear();
     tool = Tool::Room;
     go(furnished ? Screen::Live : Screen::Build);
-    say(std::string("Welcome to ") + worlds[world].lots[lot].name + "!");
+    say(welcome);
 }
 
 // Input moves pan, yaw, pitch and zoom at once. The view on screen glides after them, which gives
@@ -549,11 +557,11 @@ void App::pick(const Input& in) {
                           std::hypot(drag->end.x - drag->start.x, drag->end.z - drag->start.z));
             hint = q.valid ? std::string(label) + cash(q.cost) : q.message;
             if (in.release) {
-                if (game.apply(preview)) {
+                if (const auto placed = game.apply(preview)) {
                     play("build");
                     dirty = true;
                 } else
-                    say(game.current().message);
+                    say(placed.message);
                 drag.reset();
                 scene.preview.reset();
             }
@@ -616,7 +624,7 @@ void App::pick(const Input& in) {
         if (hint.empty()) {
             std::optional<Game::Preview> preview;
             if (!moveFrom) preview = game.preview(plan);
-            auto q = moveFrom ? game.moveItem(*moveFrom, plan) : preview->quote();
+            auto q = moveFrom ? game.moveQuote(*moveFrom, plan) : preview->quote();
             scene.valid = valid = q.valid;
             scene.preview = plan;
             if (!valid)
@@ -641,13 +649,13 @@ void App::pick(const Input& in) {
                 hint = std::string(dims) + (moveFrom ? "Place" : q.cost ? cash(q.cost) : "Remove");
             }
             if (in.release && drag) {
-                if (moveFrom ? game.moveItem(*moveFrom, plan, true).valid : game.apply(*preview)) {
+                if (const auto placed = moveFrom ? game.moveItem(*moveFrom, plan) : game.apply(*preview)) {
                     play("build");
                     dirty = true;
                     moveFrom.reset();
                     if (line && chainStart) chainStart = plan.end;
                 } else
-                    say(game.current().message);
+                    say(placed.message);
                 scene.preview.reset();
                 drag.reset();
                 return;
@@ -666,8 +674,7 @@ void App::pick(const Input& in) {
             actionCenter = {std::clamp(ui.mouse.x, 384.f, ui.w - 299.f),
                             std::clamp(ui.mouse.y, 214.f, ui.h - 344.f)};
         } else if (in.press || in.secondary) {
-            if (in.shift ? game.enqueue(c) : game.interact(c)) dirty = true;
-            say(game.current().message);
+            report(in.shift ? game.enqueue(c) : game.interact(c));
         }
     }
     if (!hint.empty()) {
@@ -744,8 +751,7 @@ void App::inGame(const Input& in, float dt) {
             if (in.key(GLFW_KEY_DELETE) && moveFrom) {
                 if (auto item = game.house.atAnchor(*moveFrom)) {
                     auto point = centerOf(*item);
-                    if (game.build({Tool::Sell, point})) dirty = true;
-                    say(game.current().message);
+                    report(game.build({Tool::Sell, point}));
                 }
                 toggleMove();
             }
@@ -909,11 +915,7 @@ void App::careerPanel() {
                       : game.current().career < 0 ? "Join"
                                                   : "Switch",
                       Style::Filled, !active)) {
-            if (game.hire(i)) {
-                dirty = true;
-                dialog = Dialog::None;
-            }
-            say(game.current().message);
+            if (report(game.hire(i))) dialog = Dialog::None;
         }
     }
     if (game.current().career >= 0) {

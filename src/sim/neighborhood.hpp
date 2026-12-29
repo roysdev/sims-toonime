@@ -29,9 +29,9 @@ class Neighborhood {
     bool visit();
     void tick(double seconds);
     void advanceTo(SimTime time);
-    bool save(const std::filesystem::path& path);
-    bool load(const std::filesystem::path& path);
-    bool recover(const std::filesystem::path& path);
+    Result save(const std::filesystem::path& path) const;
+    Result load(const std::filesystem::path& path);
+    Result recover(const std::filesystem::path& path);
     std::string notice;
 
   private:
@@ -43,7 +43,7 @@ class Neighborhood {
     void swapHomes();
     void transfer();
     void accountFor(Game& game, Account& account);
-    bool read(const std::filesystem::path& path);
+    Result read(const std::filesystem::path& path);
     bool write(std::ostream& out) const;
     bool consistent() const;
 };

@@ -81,6 +81,7 @@ class App {
     SceneOptions scene;
 
     static std::string cash(int amount);
+    bool report(const Result& result);
     void say(std::string value);
     void play(const char* soundName);
     void go(Screen to);

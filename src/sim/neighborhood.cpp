@@ -1,4 +1,5 @@
 #include "neighborhood.hpp"
+#include "rules.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -7,9 +8,13 @@
 #include <limits>
 
 namespace toon {
+using namespace detail;
+
 namespace {
-constexpr SimTime minute = 1000000, day = 1440 * minute, week = 7 * day;
+constexpr SimTime week = 7 * oneDay;
+constexpr SimTime billTime = 6 * oneDay + 480 * oneMinute; // 8 AM on the last day of the week
 constexpr int bill = 100;
+constexpr SimTime tripLength = 15 * oneMinute;
 constexpr size_t maxSection = 4 * 1024 * 1024;
 } // namespace
 bool Neighborhood::createNeighbor() {
@@ -39,7 +44,7 @@ bool Neighborhood::connect(Game neighbor) {
     neighbor.background = true;
     other = std::move(neighbor);
     linked = true;
-    nextBill = active.now() / week * week + 6 * day + 480 * minute;
+    nextBill = active.now() / week * week + billTime;
     if (nextBill <= active.now()) nextBill += week;
     notice = "Neighbor moved in. Weekly bills are $100 per home.";
     return true;
@@ -79,7 +84,7 @@ bool Neighborhood::visit() {
     for (int i = 0; i < active.count(); ++i)
         std::erase_if(active.member(i).queue, [&](auto& order) { return order.partner == r.id; });
     active.departing = r.id;
-    arrival = active.now() + 15 * minute;
+    arrival = active.now() + tripLength;
     notice = "Traveling for 15 game minutes.";
     return true;
 }
@@ -144,7 +149,7 @@ void Neighborhood::advanceTo(SimTime time) {
         active.advanceTo(time);
         return;
     }
-    if (time >= day * 10000000LL) return;
+    if (time > lastInstant) return;
     std::vector<Event> results;
     while (active.now() < time) {
         SimTime step = std::min(time, nextBill);
@@ -174,10 +179,10 @@ bool Neighborhood::consistent() const {
     if (!linked) return !active.guest;
     if (!other.valid() || other.count() > 4 || active.world != other.world || active.lot == other.lot ||
         active.now() != other.now() || nextBill <= active.now() || nextBill > active.now() + week ||
-        (nextBill % week) != 6 * day + 480 * minute || active.nextResident != other.nextResident)
+        nextBill % week != billTime || active.nextResident != other.nextResident)
         return false;
     if (bool(active.departing) != bool(arrival)) return false;
-    if (arrival && (arrival <= active.now() || arrival > active.now() + 15 * minute ||
+    if (arrival && (arrival <= active.now() || arrival > active.now() + tripLength ||
                     active.indexOf(active.departing) < 0 || active.member(active.departing).working() ||
                     active.member(active.departing).moving() || active.member(active.departing).busy()))
         return false;
@@ -219,75 +224,77 @@ bool Neighborhood::write(std::ostream& out) const {
     }
     return bool(out);
 }
-bool Neighborhood::read(const std::filesystem::path& path) {
+Result Neighborhood::read(const std::filesystem::path& path) {
+    const Result invalid{false, "Save unavailable or invalid."};
     std::error_code ec;
-    if (std::filesystem::file_size(path, ec) > 2 * maxSection + 4096 || ec) return false;
+    if (std::filesystem::file_size(path, ec) > 2 * maxSection + 4096 || ec) return invalid;
     std::ifstream in(path, std::ios::binary);
     in.imbue(std::locale::classic());
     std::string header;
-    if (!(in >> header)) return false;
+    if (!(in >> header)) return invalid;
     if (header == "DAYBLOOM") return active.load(path);
     int version, number;
     ResidentId passenger, visitor;
     if (header != "DAYBLOOM_TOWN" ||
         !(in >> version >> number >> arrival >> passenger.value >> visitor.value >> nextBill) || version != 1 ||
         number < 0 || number > 1 || passenger.value < -1 || visitor.value < -1)
-        return false;
+        return invalid;
     home = HouseholdId(number);
     linked = true;
     for (auto& a : accounts)
-        if (!(in >> a.lastBill >> a.outstanding >> a.shiftsPaid >> a.lastShift.value)) return false;
+        if (!(in >> a.lastBill >> a.outstanding >> a.shiftsPaid >> a.lastShift.value)) return invalid;
     int pairs;
-    if (!(in >> pairs) || pairs < 0 || pairs > 36) return false;
+    if (!(in >> pairs) || pairs < 0 || pairs > 36) return invalid;
     decltype(active.friends) relations;
     for (int i = 0; i < pairs; ++i) {
         ResidentId a, b;
         int value;
         if (!(in >> a.value >> b.value >> value) || a > b ||
             !relations.emplace(std::make_pair(a, b), value).second)
-            return false;
+            return invalid;
     }
     for (Game* game : {&active, &other}) {
         size_t length;
-        if (!(in >> length) || length > maxSection || in.get() != '\n') return false;
+        if (!(in >> length) || length > maxSection || in.get() != '\n') return invalid;
         std::string bytes(length, ' ');
-        if (!in.read(bytes.data(), length)) return false;
+        if (!in.read(bytes.data(), length)) return invalid;
         std::istringstream section(bytes);
-        if (!game->decode(section, true)) return false;
+        if (!game->decode(section, true)) return invalid;
         for (const auto& [key, value] : game->friends) {
             auto it = relations.find(key);
-            if (it == relations.end() || it->second != value) return false;
+            if (it == relations.end() || it->second != value) return invalid;
         }
     }
     for (const auto& [key, value] : relations) {
         if (active.indexOf(key.first) >= 0 && active.indexOf(key.second) >= 0 &&
             active.affinity(key.first, key.second) != value)
-            return false;
+            return invalid;
     }
     active.friends = std::move(relations);
     other.friends.clear();
     active.departing = passenger;
     active.guest = visitor;
     other.background = true;
-    return (in >> std::ws).eof() && consistent();
+    if (!(in >> std::ws).eof() || !consistent()) return invalid;
+    return {true, "Welcome home, " + active.current().person.name + "!"};
 }
-bool Neighborhood::load(const std::filesystem::path& path) {
+Result Neighborhood::load(const std::filesystem::path& path) {
     Neighborhood candidate;
-    if (!candidate.read(path)) return false;
-    *this = std::move(candidate);
-    return true;
+    const auto result = candidate.read(path);
+    if (result) *this = std::move(candidate);
+    return result;
 }
-bool Neighborhood::recover(const std::filesystem::path& path) {
+Result Neighborhood::recover(const std::filesystem::path& path) {
     auto copy = path;
     copy += ".bak";
-    if (!load(copy)) return false;
-    active.current().message = "Recovered previous save. Save to keep this version.";
-    return true;
+    if (!load(copy)) return {false, "No usable household or backup."};
+    return {true, "Recovered previous save. Save to keep this version."};
 }
-bool Neighborhood::save(const std::filesystem::path& path) {
+Result Neighborhood::save(const std::filesystem::path& path) const {
+    const Result failed{false, "Could not save household."};
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return false;
+    if (ec) return failed;
     auto temp = path;
     temp += ".tmp";
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
@@ -305,13 +312,9 @@ bool Neighborhood::save(const std::filesystem::path& path) {
             }
         }
         if (!ec) std::filesystem::rename(temp, path, ec);
-        if (!ec) {
-            active.current().message = "Household saved.";
-            return true;
-        }
+        if (!ec) return {true, "Household saved."};
     }
     std::filesystem::remove(temp, ec);
-    active.current().message = "Could not save household.";
-    return false;
+    return failed;
 }
 } // namespace toon

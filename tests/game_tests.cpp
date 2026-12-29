@@ -118,13 +118,28 @@ void objectTable() {
     CHECK(g.buy(0, 0) && g.build(place(Tool::Counter, {5, 10})) && g.build(place(Tool::Chair, {7, 10})));
     CHECK(extraUse(g.current(), Tool::Bed)->offer == Offer::Nap && !extraUse(g.current(), Tool::Sofa));
     CHECK(extraUse(g.current(), Tool::Counter)->offer == Offer::Cook);
-    CHECK(!g.enqueue(g.selectedId(), at(7, 10), Offer::Dine));
-    CHECK(g.current().message == interaction(Tool::Chair, Offer::Dine).needs);
+    const auto dinner = g.enqueue(g.selectedId(), at(7, 10), Offer::Dine);
+    CHECK(!dinner && dinner.message == interaction(Tool::Chair, Offer::Dine).needs);
     g.funds = 19;
-    CHECK(!g.enqueue(g.selectedId(), at(5, 10), Offer::Cook));
-    CHECK(g.current().message == interaction(Tool::Counter, Offer::Cook).needs);
+    const auto stew = g.enqueue(g.selectedId(), at(5, 10), Offer::Cook);
+    CHECK(!stew && stew.message == interaction(Tool::Counter, Offer::Cook).needs);
     g.current().cookingXP = 1;
     CHECK(extraUse(g.current(), Tool::Counter)->offer == Offer::Special);
+}
+
+void orderResults() {
+    Game g;
+    CHECK(g.addResident({"Mika"}) && g.buy(0, 0) && g.build(place(Tool::Fridge, {3, 10})));
+    manualControl(g);
+    // A refused order explains itself without disturbing anyone.
+    const auto status = g.member(0).message;
+    const auto refused = g.enqueue(g.member(1).id, {-9, -9});
+    CHECK(!refused && refused.message == "Choose a spot on your lot.");
+    CHECK(g.member(0).message == status && !g.member(1).busy() && !g.member(1).moving());
+    CHECK(!g.cancelQueued(g.member(1).id, 0) && !g.cancelCurrent(ResidentId{99}));
+    // The answer belongs to whoever got the order, not to the selected resident.
+    const auto sent = g.enqueue(g.member(1).id, at(3, 10));
+    CHECK(sent && sent.message == g.member(1).message && g.member(0).message == status);
 }
 
 void historyAndMoney() {
@@ -161,7 +176,7 @@ void relocation() {
     CHECK(g.build(wall(Tool::Wall, {4, 5}, {4, 5}, 1)));
     g.funds = 0;
     auto move = [&](Cell from, Cell to, int rotation) {
-        return g.moveItem(at(from.x, from.z), place(Tool::Bed, to, rotation), true).valid;
+        return g.moveItem(at(from.x, from.z), place(Tool::Bed, to, rotation));
     };
     CHECK(!move({4, 2}, {3, 2}, 0));
     CHECK(!move({4, 2}, {1, 2}, 0));
@@ -170,7 +185,7 @@ void relocation() {
     CHECK(!move({4, 2}, g.current().cell(), 1));
     CHECK(!move({4, 2}, {2, 2}, 24));
     CHECK(!move({0, 0}, {1, 1}, 0));
-    const auto q = g.moveItem(at(4, 2), place(Tool::Bed, {3, 2}, 1));
+    const auto q = g.moveQuote(at(4, 2), place(Tool::Bed, {3, 2}, 1));
     CHECK(q.valid && q.cost == 0 && g.house.objectAt(at(4, 2))->rotation == 0);
     CHECK(move({4, 2}, {3, 2}, 1)); // Rotate in place from a non-anchor cell.
     CHECK(!g.house.objectAt(at(4, 2)) && g.house.objectAt(at(3, 3))->rotation == 1);
@@ -317,8 +332,8 @@ void timedActions() {
     resumed.speed = 3;
     resumed.tick(0.25);
     CHECK(!resumed.current().busy() && !resumed.activeObject() && resumed.current().hunger > 99);
-    CHECK(!g.moveItem(at(7, 10), place(Tool::Fridge, {6, 10}, 1), true).valid && g.current().busy());
-    CHECK(g.moveItem(at(7, 10), place(Tool::Fridge, {5, 10}, 1), true).valid && !g.current().busy());
+    CHECK(!g.moveItem(at(7, 10), place(Tool::Fridge, {6, 10}, 1)) && g.current().busy());
+    CHECK(g.moveItem(at(7, 10), place(Tool::Fridge, {5, 10}, 1)) && !g.current().busy());
     CHECK(g.interact(at(5, 10)) && g.current().busy() && g.undo() && !g.current().busy());
     CHECK(g.interact(at(7, 10)) && g.interact(at(3, 4)) && g.current().moving() && !g.current().busy());
     CHECK(g.interact(at(7, 10)) && g.current().busy() && g.hire(0) && g.work());
@@ -747,7 +762,7 @@ void gridConstruction() {
     CHECK(centerOf(g.house.objects.front()) == bed.start);
     auto move = gridPlan({Tool::Bed, {5.31, 4.68}, {}, 1}, g.size(), true);
     CHECK(move.start == Cell{5.25, 4.75});
-    CHECK(g.moveItem(g.house.objects.front().at, move, true).valid);
+    CHECK(g.moveItem(g.house.objects.front().at, move));
     CHECK(centerOf(g.house.objects.front()) == move.start);
     CHECK(g.undo() && centerOf(g.house.objects.front()) == bed.start);
     CHECK(g.build(snap({Tool::Lamp, {3.5, 3.5}})));
@@ -938,8 +953,8 @@ void metricConstruction() {
     resumed.funds = 0;
     CHECK(!resumed.build({Tool::Lamp, {6.7, 2.15}}));
     const Plan move{Tool::Fridge, {9.217, 1.62}, {}, 1};
-    CHECK(resumed.moveItem(fridge.start, move).valid && resumed.house.objectAt(fridge.start));
-    CHECK(resumed.moveItem(fridge.start, move, true).valid && resumed.house.objectAt(move.start));
+    CHECK(resumed.moveQuote(fridge.start, move).valid && resumed.house.objectAt(fridge.start));
+    CHECK(resumed.moveItem(fridge.start, move) && resumed.house.objectAt(move.start));
     CHECK(resumed.funds == 0 && resumed.undo() && resumed.house.objectAt(fridge.start));
     CHECK(resumed.redo() && resumed.house.objectAt(move.start)->rotation == 1);
 }
@@ -971,7 +986,7 @@ void precisionPicking() {
     // The first lamp's physical center coincides with the second item's anchor.
     CHECK(g.house.objectAt({1, 1})->type == Tool::Lamp);
     CHECK(g.house.atAnchor({1, 1})->type == Tool::Chair);
-    CHECK(g.moveItem({1, 1}, {Tool::Chair, {3.66, 4.44}, {}, 1}, true).valid);
+    CHECK(g.moveItem({1, 1}, {Tool::Chair, {3.66, 4.44}, {}, 1}));
     CHECK(g.house.objectAt({3.66, 4.44})->type == Tool::Chair);
     CHECK(g.house.objectAt({1, 1})->type == Tool::Lamp);
     CHECK(g.interact({9.5, 6.5}));
@@ -1064,7 +1079,7 @@ void angledFurniture() {
     TestSave save;
     CHECK(g.save(save.path) && g.load(save.path) && g.activeObject()->rotation == r);
     const int funds = g.funds;
-    CHECK(g.moveItem(g.house.objects[1].at, {Tool::Bed, {7.25, 6.5}, {}, rotateBy(r, 1)}, true).valid);
+    CHECK(g.moveItem(g.house.objects[1].at, {Tool::Bed, {7.25, 6.5}, {}, rotateBy(r, 1)}));
     CHECK(g.funds == funds && g.undo() && g.redo());
     CHECK(g.house.objectAt({7.25, 6.5})->rotation == rotateBy(r, 1));
 
@@ -1153,6 +1168,7 @@ int main(int argc, char** argv) {
         lots();
         construction();
         objectTable();
+        orderResults();
         historyAndMoney();
         relocation();
         starterHome();

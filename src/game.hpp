@@ -137,6 +137,12 @@ struct Quote {
     int cost;
     std::string message;
 }; // Negative cost means refund
+// Whether an order or edit went ahead, with the line to show the player
+struct Result {
+    bool done = false;
+    std::string message;
+    explicit operator bool() const { return done; }
+};
 
 struct Career {
     const char* name;
@@ -199,7 +205,7 @@ struct Resident {
     long long earned = 0;
     int career = -1, level = 0, shifts = 0; // Level 0..2, promotion every three shifts
     double workLeft = 0;                    // In-game minutes
-    std::string message;
+    std::string message;                    // What they are doing, or how it turned out
     Autonomy autonomy() const { return mode; }
     void setAutonomy(Autonomy next);
     bool automaticAction() const { return automatic; }
@@ -281,22 +287,22 @@ class Game {
     bool removeResident(int i);
     bool select(int i);
     int friendship(int i) const;
-    bool socialize(ResidentId source, int i, bool joke = false);
-    bool socialize(int i, bool joke = false) { return socialize(focus, i, joke); }
+    Result socialize(ResidentId source, int i, bool joke = false);
+    Result socialize(int i, bool joke = false) { return socialize(focus, i, joke); }
     // Player orders replace autonomous actions and queue behind other player orders.
-    bool enqueueSocial(ResidentId source, int i, bool joke = false);
-    bool enqueueSocial(int i, bool joke = false) { return enqueueSocial(focus, i, joke); }
-    bool enqueue(ResidentId source, Cell c, Offer intent = Offer::Standard);
-    bool enqueue(Cell c) { return enqueue(focus, c); }
-    bool cancelCurrent(ResidentId source);
-    bool cancelCurrent() { return cancelCurrent(focus); }
-    bool cancelQueued(ResidentId source, int i);
-    bool cancelQueued(int i) { return cancelQueued(focus, i); }
+    Result enqueueSocial(ResidentId source, int i, bool joke = false);
+    Result enqueueSocial(int i, bool joke = false) { return enqueueSocial(focus, i, joke); }
+    Result enqueue(ResidentId source, Cell c, Offer intent = Offer::Standard);
+    Result enqueue(Cell c) { return enqueue(focus, c); }
+    Result cancelCurrent(ResidentId source);
+    Result cancelCurrent() { return cancelCurrent(focus); }
+    Result cancelQueued(ResidentId source, int i);
+    Result cancelQueued(int i) { return cancelQueued(focus, i); }
     std::string queueLabel(const Resident& actor, int i) const;
     std::string queueLabel(int i) const { return queueLabel(current(), i); }
 
     int size() const;
-    bool buy(int worldIndex, int lotIndex);
+    Result buy(int worldIndex, int lotIndex);
     class Preview {
         friend class Game;
         friend class Neighborhood;
@@ -310,32 +316,36 @@ class Game {
         const House& layout() const { return result; }
     };
     Preview preview(const Plan&) const;
-    bool apply(const Preview&);
+    Result apply(const Preview&);
+    // Each quote prices an edit without making it.
     Quote quote(const Plan& plan) const;
-    bool build(const Plan& plan);
-    Quote moveItem(Cell source, Plan plan, bool commitIt = false);
+    Result build(const Plan& plan);
+    Quote moveQuote(Cell source, const Plan& plan) const;
+    Result moveItem(Cell source, const Plan& plan);
     Quote starterQuote(bool furnished = false) const;
-    bool starter(bool furnished = false);
-    bool undo();
-    bool redo();
+    Result starter(bool furnished = false);
+    Result undo();
+    Result redo();
     bool canUndo() const { return !past.empty(); }
     bool canRedo() const { return !future.empty(); }
-    bool interact(ResidentId source, Cell c);
-    bool interact(Cell c) { return interact(focus, c); } // Walk or use an object from a reachable adjacent cell
+    // Walks to a spot or uses the object there now, replacing any other orders.
+    Result interact(ResidentId source, Cell c);
+    Result interact(Cell c) { return interact(focus, c); }
     std::optional<Cell> groundTarget(Cell point) const;
     const Object* activeObject(int i) const;
     const Object* activeObject() const { return activeObject(selected()); }
     bool workedToday() const { return current().lastShift == day; }
-    bool hire(ResidentId source, int index);
-    bool hire(int index) { return hire(focus, index); }
-    bool work(ResidentId source);
-    bool work() { return work(focus); }
+    Result hire(ResidentId source, int index);
+    Result hire(int index) { return hire(focus, index); }
+    Result work(ResidentId source);
+    Result work() { return work(focus); }
     SimTime now() const;
     void advanceTo(SimTime time);
     std::vector<Event> events;
     void tick(double seconds);
-    bool save(const std::filesystem::path& path);
-    bool load(const std::filesystem::path& path);
+    // One home on its own. Neighborhood::save adds a backup and replaces the file safely.
+    bool save(const std::filesystem::path& path) const;
+    Result load(const std::filesystem::path& path);
 
   private:
     struct Edit {
@@ -353,7 +363,7 @@ class Game {
     ResidentId guest, departing;
     bool background = false;
     bool encode(std::ostream&) const;
-    bool decode(std::istream&, bool nested = false);
+    int decode(std::istream&, bool nested = false); // The save's version, or 0 if it's invalid
     void convertTiles();
     SimTime requestTime(double seconds);
     std::optional<Cell> arrivalPoint() const;
@@ -370,7 +380,8 @@ class Game {
     } walkMap;
     void mapWalks();
     void reconcile(const House& previous);
-    bool schedule(Resident& actor, Command command);
+    Resident* directed(ResidentId id);
+    Result schedule(Resident& actor, Command command);
     SimTime backlog = 0;
     double fraction = 0;
     bool listening(const Resident&) const;
@@ -382,9 +393,10 @@ class Game {
     void completeMealAction(Resident&);
     void updateDinner();
     Quote evaluate(const Plan& plan, House& next) const;
+    Quote evaluateMove(Cell source, Plan plan, House& next) const;
     Quote evaluateStarter(House& next, bool furnished) const;
     void commit(House&& next, int cost);
-    bool restore(std::deque<Edit>& from, std::deque<Edit>& to);
+    Result restore(std::deque<Edit>& from, std::deque<Edit>& to);
     bool chooseActivity(Resident& actor);
     bool wander(Resident& actor);
     bool navigate(Resident& actor, Command cmd, bool fromAI = false);

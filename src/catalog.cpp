@@ -171,8 +171,7 @@ void App::buildBar(const Input& in) {
         cloneMode = false;
         chainStart.reset();
         drag.reset();
-        dirty |= redo ? game.redo() : game.undo();
-        say(game.current().message);
+        report(redo ? game.redo() : game.undo());
     };
     const bool shortcut = ui.enabled && !searching && in.ctrl;
     if (toolButton(0, Icon::Undo, "Undo   Ctrl+Z", false, game.canUndo()) ||
@@ -430,13 +429,11 @@ void App::buildBar(const Input& in) {
             explain(r, i ? "Place a furnished home" : "Place a starter home",
                     q.valid ? "Undo is available." : q.message);
             if (ui.hit(r, q.valid)) {
-                if (game.starter(i != 0)) {
-                    dirty = true;
+                if (report(game.starter(i != 0))) {
                     play("build");
                     chooseTool(Tool::Room);
                     toggleMove();
                 }
-                say(game.current().message);
             }
         }
     }

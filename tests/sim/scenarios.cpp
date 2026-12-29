@@ -252,12 +252,12 @@ void edits() {
     REQUIRE(g.build(edge(Tool::WallPaint, {0, 0}, 0, 1)));
     REQUIRE(g.current().actionId() == id && g.current().busy() && g.current().queued() == 1);
     REQUIRE(g.undo() && g.redo() && g.current().actionId() == id);
-    REQUIRE(g.moveItem(at(8, 10), place(Tool::Fridge, {9, 10}), true).valid && g.current().queued() == 1);
+    REQUIRE(g.moveItem(at(8, 10), place(Tool::Fridge, {9, 10})) && g.current().queued() == 1);
     REQUIRE(g.build({Tool::Sell, at(9, 10)}) && !g.current().queued() && g.current().busy());
-    REQUIRE(g.moveItem(at(4, 10), place(Tool::Bed, {3, 10}), true).valid && !g.current().busy());
+    REQUIRE(g.moveItem(at(4, 10), place(Tool::Bed, {3, 10})) && !g.current().busy());
     REQUIRE(g.interact(at(3, 10)) && g.current().moving());
     auto bed = g.current().objectId();
-    REQUIRE(g.moveItem(at(3, 10), place(Tool::Bed, {1, 10}), true).valid && g.current().objectId() == bed);
+    REQUIRE(g.moveItem(at(3, 10), place(Tool::Bed, {1, 10})) && g.current().objectId() == bed);
     g.tick(3);
     REQUIRE(g.current().busy() && g.activeObject()->id == bed);
 }

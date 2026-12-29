@@ -120,7 +120,7 @@ void checkWorld() {
 
 // The cached backdrop must follow every input, including edits undone or made on another lot.
 void checkBackdrop() {
-    auto expect = [](bool value, const char* what) {
+    auto expect = [](const auto& value, const char* what) {
         if (!value) throw std::runtime_error(what);
     };
     Game game;

@@ -36,7 +36,7 @@ void App::smoke(const fs::path& directory) {
         event.press = event.release = true;
         frame(w, h, event, 0);
     };
-    auto require = [](bool value, std::source_location line = std::source_location::current()) {
+    auto require = [](const auto& value, std::source_location line = std::source_location::current()) {
         if (!value) throw std::runtime_error("UI smoke test failed on line " + to_string(line.line()));
     };
     auto worldClick = [&](glm::vec3 pos, bool down = true, bool up = true, bool shift = false) {

@@ -1,19 +1,13 @@
-#include "game.hpp"
+#include "rules.hpp"
 #include "layout.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <sstream>
 #include <string_view>
 #include <set>
 namespace toon {
-namespace detail {
-int balanceLimit(const Game&);
-float approachDistance(Cell here, const Object&);
-bool clearLine(const House&, Cell a, Cell b);
-bool fits(const House&, const Object&, int size);
-std::minstd_rand residentRandom(int, int, int);
-} // namespace detail
 using namespace detail;
 namespace {
 // Keep the no-activity sentinel stable when build tools are appended to the catalog.
@@ -33,25 +27,13 @@ bool readAsset(std::istream& input, Tool& type) {
 }
 
 } // namespace
-bool Game::save(const std::filesystem::path& path) {
-    current().message = "Could not save the household.";
-    if (!valid()) return false;
-    auto temporary = path;
-    temporary += ".tmp";
-    std::error_code ec;
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return false;
-    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    if (!encode(out)) return false;
-    out.close();
-    if (out) std::filesystem::rename(temporary, path, ec);
-    if (!out || ec) {
-        std::filesystem::remove(temporary, ec);
-        return false;
-    }
-    current().message = "Household saved.";
-    return true;
+bool Game::save(const std::filesystem::path& path) const {
+    std::ostringstream out;
+    if (!encode(out)) return false; // Leaves an existing file alone.
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << out.view();
+    file.close();
+    return bool(file);
 }
 
 bool Game::encode(std::ostream& out) const {
@@ -128,12 +110,14 @@ bool Game::encode(std::ostream& out) const {
     out << "END\n";
     return bool(out);
 }
-bool Game::load(const std::filesystem::path& path) {
-    current().message = "Save unavailable or invalid.";
+Result Game::load(const std::filesystem::path& path) {
     std::error_code ec;
-    if (std::filesystem::file_size(path, ec) > 4 * 1024 * 1024 || ec) return false;
+    const bool sized = std::filesystem::file_size(path, ec) <= 4 * 1024 * 1024 && !ec;
     std::ifstream in(path, std::ios::binary);
-    return decode(in);
+    const int version = sized ? decode(in) : 0;
+    if (!version) return {false, "Save unavailable or invalid."};
+    if (version < 8) return {true, "Choose AI / Intelligent for each resident to let them explore."};
+    return {true, "Welcome home, " + current().person.name + "!"};
 }
 // Early homes positioned everything by whole tiles, which already line up in world coordinates.
 // Two things differ. A tree is wider than the tile it reserved, so refund any that now overlap
@@ -171,7 +155,7 @@ void Game::convertTiles() {
     }
 }
 
-bool Game::decode(std::istream& in, bool nested) {
+int Game::decode(std::istream& in, bool nested) {
     in.imbue(std::locale::classic());
     Game g;
     std::string tag;
@@ -315,11 +299,11 @@ bool Game::decode(std::istream& in, bool nested) {
     }
     if (version >= 10) {
         if (!(in >> g.fraction >> g.backlog) || !(g.fraction >= -.5 && g.fraction <= .5) || g.backlog < 0 ||
-            g.backlog > 14400000000000000LL)
+            g.backlog > lastInstant + 1)
             return false;
         for (int i = 0; i < g.count(); ++i) {
             auto& r = g.member(i);
-            if (!(in >> r.segmentLeft) || r.segmentLeft < 0 || r.segmentLeft > 30000000 ||
+            if (!(in >> r.segmentLeft) || r.segmentLeft < 0 || r.segmentLeft > 30 * oneMinute ||
                 (!r.moving() && r.segmentLeft))
                 return false;
         }
@@ -399,7 +383,7 @@ bool Game::decode(std::istream& in, bool nested) {
         if (!g.valid()) return false;
         if (d.id.value &&
             (g.indexOf(d.first) < 0 || g.indexOf(d.second) < 0 || d.first == d.second || d.end <= g.now() ||
-             d.end > g.now() + 8000000 || !g.tablePartners(g.member(d.first), g.member(d.second))))
+             d.end > g.now() + dinnerLength || !g.tablePartners(g.member(d.first), g.member(d.second))))
             return false;
     }
     if (version >= 13)
@@ -409,10 +393,7 @@ bool Game::decode(std::istream& in, bool nested) {
         }
     if (!(in >> tag) || tag != "END" || !(in >> std::ws).eof() || !g.valid()) return false;
     *this = std::move(g);
-    if (count())
-        current().message = version < 8 ? "Choose AI / Intelligent for each resident to let them explore."
-                                        : "Welcome home, " + current().person.name + "!";
-    return true;
+    return version;
 }
 
 } // namespace toon

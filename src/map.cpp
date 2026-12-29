@@ -296,7 +296,7 @@ void App::chooseLot() {
 
     const Lot& parcel = place.lots[lot];
     Game preview = game;
-    bool canBuy = preview.buy(world, lot);
+    const bool canBuy = bool(preview.buy(world, lot));
     Quote starter = canBuy ? preview.starterQuote(true) : Quote{};
     const float x = cx + 216, w = 338;
     ui.panel({cx + 190, cy - 338, 390, 676}, 34);

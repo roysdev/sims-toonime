@@ -30,18 +30,13 @@ void App::actionMenu(const Input& in) {
     ui.disk(x, y, 39, paper);
     portrait(game.current().person, x, y, 32);
     const std::string title = interaction(item ? item->type : Tool::Count).title;
-    if (option(0, -74, 222, busy ? "Queue   /   " + title : title, Style::Sunny)) {
-        if (game.enqueue(target)) dirty = true;
-        say(game.current().message);
-    }
+    if (option(0, -74, 222, busy ? "Queue   /   " + title : title, Style::Sunny)) report(game.enqueue(target));
     if (const auto* extra = item ? extraUse(game.current(), item->type) : nullptr) {
         std::string detail;
         if (extra->cost) detail = "   $" + to_string(extra->cost);
         if (extra->offer == Offer::Dine) detail = "   (" + to_string(game.meal.servings) + ")";
-        if (option(0, -124, detail.empty() ? 152 : 222, extra->title + detail, Style::Filled)) {
-            if (game.enqueue(game.selectedId(), target, extra->offer)) dirty = true;
-            say(game.current().message);
-        }
+        if (option(0, -124, detail.empty() ? 152 : 222, extra->title + detail, Style::Filled))
+            report(game.enqueue(game.selectedId(), target, extra->offer));
     }
     if (option(-123, 0, 142, "Focus view", Style::Plain)) focusPoint(target);
     if (option(123, 0, 142, item ? "Move item" : "Build here", Style::Plain)) {
@@ -56,10 +51,7 @@ void App::actionMenu(const Input& in) {
             chooseTool(Tool::Room);
     }
     if (busy && !game.current().working()) {
-        if (option(-78, 72, 149, "Do this now", Style::Filled)) {
-            if (game.interact(target)) dirty = true;
-            say(game.current().message);
-        }
+        if (option(-78, 72, 149, "Do this now", Style::Filled)) report(game.interact(target));
         option(78, 72, 134, "Cancel", Style::Dark);
     } else
         option(0, 72, 134, "Cancel", Style::Dark);
@@ -145,13 +137,8 @@ void App::liveBar(const Input& in) {
                   Style::Sunny, !game.current().working() && !game.workedToday())) {
         if (game.current().career < 0)
             dialog = Dialog::Jobs;
-        else {
-            if (game.work()) {
-                dirty = true;
-                if (!game.speed) game.speed = 1;
-            }
-            say(game.current().message);
-        }
+        else if (report(game.work()) && !game.speed)
+            game.speed = 1;
     }
     ui.panel({ui.w / 2 - 223, 16, 446, 66}, 21);
     ui.text("Day " + to_string(game.day), ui.w / 2 - 202, 48, 20, muted, Font::Bold, 0, 90);
@@ -213,11 +200,7 @@ void App::liveBar(const Input& in) {
         for (int j = 0; j < 2; ++j)
             if (socialTarget && ui.button({px + 14 + j * 156, py + 70, 148, 41}, j ? "Tell a joke" : "Chat",
                                           Style::Filled, !friendResident.working())) {
-                if (game.enqueueSocial(game.indexOf(socialTarget), j == 1)) {
-                    dirty = true;
-                    socialTarget = {};
-                }
-                say(game.current().message);
+                if (report(game.enqueueSocial(game.indexOf(socialTarget), j == 1))) socialTarget = {};
             }
     }
     if (game.current().busy() || game.current().working() || game.current().moving() ||
@@ -228,15 +211,13 @@ void App::liveBar(const Input& in) {
                 Font::Bold);
         ui.text(game.current().actionName(), 35, top + 53, 17, jade, Font::Bold, 0, 120);
         if (!game.current().working() && ui.button({165, top + 38, 30, 30}, "x", Style::Plain, true, 16)) {
-            dirty |= game.cancelCurrent();
-            say(game.current().message);
+            report(game.cancelCurrent());
         }
         for (int i = 0; i < game.current().queued(); ++i) {
             float yy = top + 85 + i * 33;
             ui.text(game.queueLabel(i), 35, yy, 17, ink, Font::Body, 0, 122);
             if (ui.button({165, yy - 15, 30, 30}, "x", Style::Plain, true, 16)) {
-                dirty |= game.cancelQueued(i);
-                say(game.current().message);
+                report(game.cancelQueued(i));
                 break;
             }
         }

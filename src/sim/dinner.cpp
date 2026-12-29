@@ -1,7 +1,10 @@
+#include "rules.hpp"
 #include "layout.hpp"
 #include <cmath>
 #include <algorithm>
 namespace toon {
+using namespace detail;
+
 namespace {
 bool cooking(Offer type) {
     return type == Offer::Cook || type == Offer::Special;
@@ -85,7 +88,7 @@ void Game::updateDinner() {
         friends[key] = std::min(100, affinity(a.id, b.id) + 12);
         for (auto* r : {&a, &b}) {
             r->social = std::min(100., r->social + 45);
-            r->happyUntil = now() + 120000000;
+            r->happyUntil = now() + 120 * oneMinute;
             if (r->memories.size() >= 8) r->memories.pop_front();
             r->memories.push_back({dinner.id, r == &a ? b.id : a.id, now()});
         }
@@ -99,7 +102,7 @@ void Game::updateDinner() {
             auto& b = member(j);
             if (!tablePartners(a, b) || a.talked == a.served || b.talked == b.served) continue;
             a.talked = b.talked = a.served;
-            dinner = {{nextAction++}, a.id, b.id, now() + 8000000};
+            dinner = {{nextAction++}, a.id, b.id, now() + dinnerLength};
             return;
         }
 }
