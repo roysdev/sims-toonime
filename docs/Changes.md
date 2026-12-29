@@ -40,11 +40,13 @@ Straight, curved and diagonal runs share mitered corners. A wall ending on anoth
 
 Compare the [full junction](../large_assets/images/screenshots/wall-joints.png) and [cutaway](../large_assets/images/screenshots/wall-joints-cutaway.png). A connecting endpoint closes a room. Two crossing segments alone do not.
 
-### 10:05 · Claude Code · Camera and walk orders
+### 10:05 · Claude Code · Camera and walk orders · `1bb841e`
 
 Live and Build share smooth camera motion. Hold a right drag to keep panning, use the wheel to zoom toward the pointer and press **T** to toggle the overhead plan. Right-click a portrait to follow. Manual movement releases follow.
 
 Keep construction lines and placement markers in Build. Hovering over open ground and opening the Live walk menu should leave the ground clear. Furniture still highlights. The hidden route grid continues to govern walk destinations.
+
+Use the [walk menu](../large_assets/images/screenshots/go-here.png) to check that ordering movement leaves the garden unobstructed.
 
 ### 10:07 · Claude Code · Painted PBR materials
 
