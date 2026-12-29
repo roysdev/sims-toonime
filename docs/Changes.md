@@ -120,3 +120,7 @@ The [wall check](../src/layout.cpp) tests the oriented furniture dimensions and 
 | `cf32f16` | Record the [frame measurements](Verification.md) with a controlled sync setting | Compare like-for-like runs, including the 95th percentile |
 
 The [phase 2](../large_assets/authoring/reviews/render-phase-2.jpg) and [phase 5](../large_assets/authoring/reviews/render-phase-5.jpg) comparison sheets preserve Claude's before, after and difference views. The right column highlights changed pixels.
+
+### 14:56 · Codex · Project history and asset review
+
+All 13 earlier Codex chats and three Claude Code chats had work represented on `main` through `cf32f16`. Seventeen commits followed the previous review, including the shared startup and wall commit. The new entries identify the original commits. The [asset guide](../large_assets/README.md) separates runtime files, source exports, design studies and verification captures.
