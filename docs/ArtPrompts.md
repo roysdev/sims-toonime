@@ -12,7 +12,7 @@ The Build interface started with an in-game view of a furnished home. The first 
 
 | Early study | Approved direction |
 | --- | --- |
-| [![Cream panels and warm trim](BuildModeStudy.png)](BuildModeStudy.png) | [![Porcelain-white panels and teal icons](BuildModeConcept.png)](BuildModeConcept.png) |
+| [![Cream panels and warm trim](../large_assets/concepts/BuildModeStudy.png)](../large_assets/concepts/BuildModeStudy.png) | [![Porcelain-white panels and teal icons](../large_assets/concepts/BuildModeConcept.png)](../large_assets/concepts/BuildModeConcept.png) |
 
 Keep the center of the lot open for placement. Use softly white panels, cool blue-gray edges, deep teal icons and pale mint selection. Pair icon buttons with hover text. Reserve red for blocked placement. The concept illustrates the intended hierarchy. Use the [game controls](../README.md#controls) for actual bindings.
 

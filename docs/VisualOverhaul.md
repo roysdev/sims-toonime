@@ -99,7 +99,7 @@ Flor and Elio use [UE5 mannequin profiles](Characters.md), fitted to the front a
 
 ## Phase 12 · Grid building and movement
 
-- Preserve world coordinates in old saves. Snap new walls to whole tiles, objects to half or quarter tiles, and rotation to 45° increments. Use the [Build mode concept](BuildModeConcept.png) for the toolbar, room selector and placement feedback.
+- Preserve world coordinates in old saves. Snap new walls to whole tiles, objects to half or quarter tiles, and rotation to 45° increments. Use the [Build mode concept](../large_assets/concepts/BuildModeConcept.png) for the toolbar, room selector and placement feedback.
 - Add editable wall endpoints, room resize handles, connected angled walls, rounded rooms and floor fill for closed outlines. Preserve attached doors and windows. Preview shared-wall cost differences and reject invalid edits without charging the household.
 - Keep [placement and collision](../src/layout.cpp), previews, reach points, routing and undo consistent. Select the center of the clicked tile or a clear cell on the same side of an obstruction. Smooth the route through rotated furniture.
 - Align starter cottage furniture with the grid and leave clear walking routes.
