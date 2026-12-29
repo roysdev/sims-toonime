@@ -74,6 +74,20 @@ Review the [coast](../large_assets/images/screenshots/coast.png), [river](../lar
 
 ## December 28, 2026
 
-### 22:07 · Codex · Life simulation architecture proposal
+### 22:07 · Codex · Life simulation from proposal to playable week
 
-The [architecture plan](LifeSimArchitecture.md) proposes stable resident identities, a shared clock, reservable interactions and persistent neighborhoods. It keeps the C++20 household library and defers a general-purpose ECS. This is a roadmap. The current game still advances residents individually. The plan records an existing conversation timing discrepancy and a repeatable test for the proposed clock.
+The [architecture proposal](LifeSimArchitecture.md) landed in `3e3a6b2`. The same chat then implemented [phases A–G](LifeSimImplementation.md). The headless C++20 library owns the rules. The application presents commands and outcomes.
+
+| Phase | Commit | What changed |
+| --- | --- | --- |
+| A | `f23d419` | Baseline replay, old saves and three simulation benchmarks |
+| B | `6b17018` | Stable resident IDs keep state with the actor when selection changes |
+| C | `ffc65ea` | One clock advances everyone before resolving simultaneous outcomes. Conversation rewards now agree across update sizes |
+| D | `bb8c42a` | Persistent object and action IDs, exclusive reservations and common interaction effects |
+| E | `d73f992` | Recheck affected orders after edits, preserve valid routes and share pose anchors |
+| F | `4a70e8d` | Meals for two, conversations during dinner, memories, mood and cooking goals |
+| G | `c26de05` | A second household, visits, scheduled shifts, bills and save recovery |
+
+Try a [busy morning](../large_assets/images/screenshots/morning.png), [shared dinner](../large_assets/images/screenshots/dinner.png) and [visit](../large_assets/images/screenshots/visit.png). **F4** shows decisions and goals. **F6** opens Town. Each home supports up to four members, with one visitor between homes.
+
+Household saves added resident IDs in v9, clock and movement progress in v10, object and action identity in v11, dinner and memory state in v12 and scheduled work in v13. A two-home save wraps household state in `DAYBLOOM_TOWN 1`. Continue can recover the previous readable save from `.bak`. See the [player instructions](../README.md#household-life-and-neighbors).

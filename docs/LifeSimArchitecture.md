@@ -1,6 +1,6 @@
 # Daybloom life simulation architecture
 
-For the ordered tasks, dependencies, save migrations and acceptance scenarios, see the [detailed implementation plan](LifeSimImplementation.md).
+This document records the original design. The [implementation plan](LifeSimImplementation.md) identifies the systems that shipped in phases A–G. The proposed module names below describe responsibilities. The current [clock](../src/sim/clock.cpp) and [neighborhood](../src/sim/neighborhood.cpp) run on the headless household library.
 
 **Proposal for the C++20 game.** Keep the existing headless `household` library and build specialized systems around a shared clock, persistent identities and interactions. Defer EnTT and a general-purpose ECS. The difficult rules here concern who can use an object, how people affect one another and what happens while a household is away. Give those rules explicit owners. The [game roadmap](Plan.md) and [visual roadmap](VisualOverhaul.md) can continue alongside this work.
 
@@ -22,9 +22,9 @@ For the ordered tasks, dependencies, save migrations and acceptance scenarios, s
 
 Ship A–E with the current one-to-four adult household limit. F and G are feature milestones. Expand population only once there is a measured cost per active and background resident.
 
-## Start with a reproducible problem
+## Original conversation timing problem
 
-In [`Game::tick`](../src/game.cpp), the first resident consumes a whole update before the next resident starts. When a chat ends, `finishUse` increases both participants' social need. The partner can then lose social need for time that elapsed **before** the reward.
+Before phase C, `Game::tick` advanced each resident through a whole update in sequence. Finishing a chat increased both participants' social need. The partner could then lose social need for time that elapsed **before** the reward.
 
 The following results came from a headless check with two adjacent adults on lot `(0, 0)`, autonomy off, both social needs at 90, resident 0 starting a chat with resident 1, and speed set to 3. Run each row from a copy of that same starting state.
 
@@ -33,7 +33,7 @@ The following results came from a headless check with two adjacent adults on lot
 | 2 updates × 0.125 s | 08:15 | 100 | 99.625 | 12 |
 | 4 updates × 0.0625 s | 08:15 | 100 | 99.8125 | 12 |
 
-The target is 100 for both residents in both runs. Apply 15 minutes of decay to both, then commit the shared reward once. Repeat with the initiator reversed, a different portrait selected and a save halfway through. This gives the clock redesign a concrete acceptance test.
+Phase C fixed this by advancing everyone to the same boundary before applying the reward. The [conversation test](../tests/sim/scenarios.cpp) now checks partner social at 100 and friendship at 12 with both update patterns. Keep the reversed initiator and interrupted conversation cases when changing the clock.
 
 ## Where the state lives
 
