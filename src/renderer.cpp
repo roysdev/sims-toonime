@@ -338,18 +338,23 @@ struct Renderer::Impl {
         check(vkCreatePipelineLayout(device, &pipeline, nullptr, &layout), "Create pipeline layout");
     }
 
-    VkDeviceMemory allocate(const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags) {
+    VkDeviceMemory allocate(const VkMemoryRequirements& requirements, VkMemoryPropertyFlags required,
+                            VkMemoryPropertyFlags preferred = 0) {
         VkPhysicalDeviceMemoryProperties memory;
         vkGetPhysicalDeviceMemoryProperties(gpu, &memory);
-        for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
-            if ((requirements.memoryTypeBits & (1u << i)) &&
-                (memory.memoryTypes[i].propertyFlags & flags) == flags) {
+        for (auto flags : {required | preferred, required}) {
+            for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+                if (!(requirements.memoryTypeBits & (1u << i)) ||
+                    (memory.memoryTypes[i].propertyFlags & flags) != flags)
+                    continue;
                 VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
                 allocation.memoryTypeIndex = i;
                 allocation.allocationSize = requirements.size;
                 VkDeviceMemory block;
-                check(vkAllocateMemory(device, &allocation, nullptr, &block), "Allocate GPU memory");
-                return block;
+                const VkResult result = vkAllocateMemory(device, &allocation, nullptr, &block);
+                if (result == VK_SUCCESS) return block;
+                // The preferred heap can be as small as 256 MB and is shared with other programs.
+                if (flags == required) check(result, "Allocate GPU memory");
             }
         }
         throw std::runtime_error("No compatible Vulkan memory type");
@@ -364,8 +369,11 @@ struct Renderer::Impl {
         check(vkCreateBuffer(device, &info, nullptr, &buffer.handle), "Create buffer");
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device, buffer.handle, &req);
-        buffer.memory =
-            allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        // The shadow and scene passes both read every vertex. Write them straight into video memory
+        // where the driver allows it, so the GPU doesn't fetch them across the bus twice.
+        buffer.memory = allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                 usage & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                                                                           : 0);
         check(vkBindBufferMemory(device, buffer.handle, buffer.memory, 0), "Bind buffer");
         void* address{};
         check(vkMapMemory(device, buffer.memory, 0, bytes, 0, &address), "Map buffer");
