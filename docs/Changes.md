@@ -54,9 +54,11 @@ The first texture pass made the world look too realistic. The revised [17 materi
 
 The [blend comparison](../large_assets/authoring/reviews/material-blends.jpg) records the rejected detail levels. The [painted comparison](../large_assets/authoring/reviews/painted-materials.jpg) and [texture sheet](../large_assets/authoring/reviews/toon-samples.jpg) show how broad marks preserve the silhouettes. The game reads the 51 PNGs under [materials](../large_assets/materials).
 
-### 11:27 · Codex · Resident autonomy
+### 11:27 · Codex · Resident autonomy · `2732c94`
 
 New residents start in **Intelligent** mode. They explore, seek care, use objects and socialize. The first player order takes priority. **Basic** covers needs and **Off** waits for orders. The [AI controls](../README.md#resident-ai) apply per resident. Save version 8 preserves the mode, current action and random state. Older Auto care settings map to Basic or Off.
+
+Watch [two residents explore](../large_assets/images/screenshots/exploring.png) before giving an order. Reload during a walk and check the destination and each resident's AI mode.
 
 ### 11:45 · Codex · Shared measurements
 
