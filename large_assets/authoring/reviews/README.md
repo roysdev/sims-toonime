@@ -81,3 +81,9 @@ Compare the [coast](water/coast.png), [low angle](water/coast-low.png) and [even
 **Dec 28 · 22:07 · Codex · `f23d419` through `c26de05`**
 
 Use the [morning](households/morning.png), [dinner](households/dinner.png) and [visit](households/visit.png) views to locate the active resident, decisions and host household. The [simulation scenarios](../../../tests/sim/scenarios.cpp) check the outcomes. A shared dinner needs two diners at one table eating the same batch. Interrupt one diner before eight minutes of overlap and check that the other finishes without the friendship award.
+
+## Wall clearance and haze
+
+**Dec 29 · 11:24 · Codex · `0616e51`**
+
+At [maximum Build zoom](clearance/build-zoomed-out.png) check the far edge of the lot against the distant scenery. Try starting a wall inside a sofa, then click a free corner. The second click should start a fresh segment. The same commit also changed fullscreen startup, which a hidden capture cannot demonstrate.
