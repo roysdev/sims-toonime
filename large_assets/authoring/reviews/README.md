@@ -57,3 +57,9 @@ The first pass added physical surface detail. The review rejected fine grain at 
 For shading, compare [lighting](surfaces/lighting.jpg), [furniture and grounds](surfaces/furniture-and-grounds.jpg), [highlights](surfaces/highlights-1.jpg), [additional views](surfaces/highlights-2.jpg) and [relief](surfaces/relief.jpg). The sample boards show [early maps](surfaces/samples-materials.jpg), [missing maps](surfaces/samples-materials-missing.png) and [simplified maps](surfaces/simplified-materials.jpg).
 
 Use the [painted comparison](painted-materials.jpg) and [sample sheet](toon-samples.jpg) for style. Edit the [production maps](../../materials) using the [material guide](../../../docs/Materials.md).
+
+## Resident autonomy
+
+**Dec 27 · 11:27 · Codex · `2732c94`**
+
+The [move-in view](autonomy/exploring.png) shows exploration before the first player order. Try the same home with Intelligent, Basic and Off. Give one resident a manual order while the other keeps exploring. Check both modes again after a reload.
