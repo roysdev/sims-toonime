@@ -69,3 +69,9 @@ The [move-in view](autonomy/exploring.png) shows exploration before the first pl
 **Dec 27 · 11:45 · Codex · `636ca38`**
 
 Use the [orthographic lineup](scale/scale.png) to compare the residents with the seat, counter and doorway. Use [measurements](../../../src/measurements.hpp) and the [geometry test](../../../tests/scale_tests.cpp) for dimensions. The placement grid shows reserved space, which can extend beyond the visible object.
+
+## Water
+
+**Dec 27 · 12:05 · Codex · `c0063e4`**
+
+Compare the [coast](water/coast.png), [low angle](water/coast-low.png) and [evening light](water/coast-evening.png) for sky reflection and shallow water. Follow both [riverbanks](water/river.png) and look across adjacent [pool tiles](water/pools.png) for seams. Check wave motion in Live. Still images can hide flicker.
