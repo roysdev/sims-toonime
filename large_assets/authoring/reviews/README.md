@@ -32,3 +32,11 @@ Compare the [approved study](../../concepts/BuildModeConcept.png) with [placemen
 **Dec 27 · 09:51 · Codex · `c90c48c`**
 
 Compare [full walls](walls/wall-joints.png) and the [cutaway](walls/wall-joints-cutaway.png) at the three-way junction. The trim should meet on both levels. Try a window and a door in the first metre beside the junction. Keep the shared outside corner and the square jamb.
+
+## Camera and walk orders
+
+**Dec 27 · 10:05 · Claude Code · `1bb841e`**
+
+Compare the [old overhead view](camera/before-overhead.png) with [the transition](camera/overhead-turn.jpg) and [the settled plan](camera/overhead.jpg). Press **T**, orbit, then press **T** again. The plan should turn without tilting, then return to the previous angle.
+
+The [earlier action menu](camera/before-actions.jpg), [Go here](camera/go-here.jpg) and [Controls](camera/controls.png) show the interface from this period. Keep the ground clear in Live when choosing a destination. Build retains its placement preview. Test held right-drag and wheel zoom in both modes.
