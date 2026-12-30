@@ -63,3 +63,9 @@ Use the [painted comparison](painted-materials.jpg) and [sample sheet](toon-samp
 **Dec 27 · 11:27 · Codex · `2732c94`**
 
 The [move-in view](autonomy/exploring.png) shows exploration before the first player order. Try the same home with Intelligent, Basic and Off. Give one resident a manual order while the other keeps exploring. Check both modes again after a reload.
+
+## Scale
+
+**Dec 27 · 11:45 · Codex · `636ca38`**
+
+Use the [orthographic lineup](scale/scale.png) to compare the residents with the seat, counter and doorway. Use [measurements](../../../src/measurements.hpp) and the [geometry test](../../../tests/scale_tests.cpp) for dimensions. The placement grid shows reserved space, which can extend beyond the visible object.
