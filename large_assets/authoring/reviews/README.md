@@ -75,3 +75,9 @@ Use the [orthographic lineup](scale/scale.png) to compare the residents with the
 **Dec 27 · 12:05 · Codex · `c0063e4`**
 
 Compare the [coast](water/coast.png), [low angle](water/coast-low.png) and [evening light](water/coast-evening.png) for sky reflection and shallow water. Follow both [riverbanks](water/river.png) and look across adjacent [pool tiles](water/pools.png) for seams. Check wave motion in Live. Still images can hide flicker.
+
+## Shared household time
+
+**Dec 28 · 22:07 · Codex · `f23d419` through `c26de05`**
+
+Use the [morning](households/morning.png), [dinner](households/dinner.png) and [visit](households/visit.png) views to locate the active resident, decisions and host household. The [simulation scenarios](../../../tests/sim/scenarios.cpp) check the outcomes. A shared dinner needs two diners at one table eating the same batch. Interrupt one diner before eight minutes of overlap and check that the other finishes without the friendship award.
