@@ -87,3 +87,11 @@ Use the [morning](households/morning.png), [dinner](households/dinner.png) and [
 **Dec 29 · 11:24 · Codex · `0616e51`**
 
 At [maximum Build zoom](clearance/build-zoomed-out.png) check the far edge of the lot against the distant scenery. Try starting a wall inside a sofa, then click a free corner. The second click should start a fresh segment. The same commit also changed fullscreen startup, which a hidden capture cannot demonstrate.
+
+## Glass and visibility
+
+**Dec 29 · 11:27 · Claude Code · `d3be2ca`**
+
+These are diagnostic views from **before** the glass fix. With [walls lowered](glass/walls-low.jpg), Flor and the red sofa are visible. With [walls raised](glass/walls-up.jpg), the glazing hides them. For the corrected behavior, draw opaque objects first and glass afterward with depth writes disabled. Check the view through a window while the resident moves.
+
+The [phase 2](render-phase-2.jpg) and [phase 5](render-phase-5.jpg) sheets compare the renderer at later stages. The right column highlights pixel differences. Use [frame times](../../../docs/Verification.md#frame-times) to assess performance.
