@@ -31,6 +31,14 @@ Check `build-zoomed-out.png` at the farthest Build zoom. The whole lot should re
 
 Run the [build and tests](../README.md#build-from-source) for Debug and Release. Install Release into a fresh folder before the hidden playthrough. Use separate capture folders for the two revisions. Compare matching filenames, report missing or extra views separately, and inspect visible differences. With the two added lot maps, the playthrough produces 87 PNGs. Compare the same configuration, driver and resolution.
 
+After both installed runs exit successfully, compare their capture folders from the repository root. The [comparison script](../tests/compare_playthrough.py) needs only Python 3. It ignores saves and timing files.
+
+```powershell
+python tests/compare_playthrough.py build/before/verification build/after/verification --check-maps
+```
+
+Expect 87 byte-identical PNGs for a documentation or archive change on this build. The command reports added, missing and changed names separately and exits with a nonzero status for differences. The optional map check compares the second run with the [three saved maps](Places.md). For an intentional visual change, inspect the affected frames before refreshing any reference. The [historical review images](../large_assets/authoring/reviews/README.md) include rejected designs and examples of bugs.
+
 For simulation timing, run `build/Release/household_tests.exe --benchmark`. Scenes 0, 1 and 2 cover a furnished home, an unreachable fridge and autonomy off. Each uses four residents and discards one warm-up day. Compare the median of five simulated days and the 95th percentile per update separately from the Vulkan frame measurements below.
 
 ## Character review

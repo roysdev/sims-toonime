@@ -124,3 +124,20 @@ The [phase 2](../large_assets/authoring/reviews/render-phase-2.jpg) and [phase 5
 ### 14:56 · Codex · Project history and asset review
 
 All 13 earlier Codex chats and three Claude Code chats had work represented on `main` through `cf32f16`. Seventeen commits followed the previous review, including the shared startup and wall commit. The new entries identify the original commits. The [asset guide](../large_assets/README.md) separates runtime files, source exports, design studies and verification captures.
+
+### 22:28 · Codex · Recover the original visual reviews
+
+At `bb97ec1`, all 14 prior Codex chats and three Claude Code sessions had commits on `main`. The earlier documentation series runs from `29abfbd` to `bb97ec1`. The working tree was clean. The 34 commits ahead of the local `origin/main` reference already belonged to this branch.
+
+Twelve chats still had visual material outside Git. The [review archive](../large_assets/authoring/reviews/README.md) preserves 23 original game PNGs and 38 Claude Code previews, organized by chat start time. The other five chats covered the first playable day, VS Code setup, two history reviews and fullscreen launch. Their work was already recorded. No gameplay patch needed to be applied again.
+
+| Earlier chat | What the recovered images clarify |
+| --- | --- |
+| Codex · Dec 27, 03:54 and 05:51 | The [A-pose](../large_assets/authoring/reviews/README.md#a-pose-and-portraits) review came before the [restored faces](../large_assets/authoring/reviews/README.md#restored-faces). Use the former for stance and the latter for hair and facial detail. |
+| Codex · Dec 27, 05:57 and 09:51 | Compare the [catalog and diagonal](../large_assets/authoring/reviews/README.md#build-catalog-and-diagonals) with the later [joined trim](../large_assets/authoring/reviews/README.md#wall-joints). |
+| Claude Code · Dec 27, 10:05 and 10:07 | The [camera sequence](../large_assets/authoring/reviews/README.md#camera-and-walk-orders) separates the transition from the settled plan. The [texture passes](../large_assets/authoring/reviews/README.md#painted-materials) show why the art changed while PBR stayed. |
+| Codex · Dec 27, 11:27, 11:45 and 12:05 | Review [exploration](../large_assets/authoring/reviews/README.md#resident-autonomy), [metric proportions](../large_assets/authoring/reviews/README.md#scale) and [water at several angles](../large_assets/authoring/reviews/README.md#water). |
+| Codex · Dec 28, 22:07 | The [household views](../large_assets/authoring/reviews/README.md#shared-household-time) show a busy morning, two diners and a visit. Check timing and rewards in the simulation tests. |
+| Codex and Claude Code · Dec 29, 11:24 and 11:27 | The [zoomed-out lot](../large_assets/authoring/reviews/README.md#wall-clearance-and-haze) shows the haze adjustment. The [glass diagnostics](../large_assets/authoring/reviews/README.md#glass-and-visibility) show the earlier occlusion problem. |
+
+The eight generated [concept and interface images](ArtPrompts.md) already matched the original files. All three [lot maps](Places.md) matched the installed game. The cottage SVG matched all 17 object centers and eight openings in `Game::evaluateStarter`. Future comparisons should use [two fresh playthroughs](Verification.md#regression-checks-for-changes-to-the-game) because historical screenshots can share filenames with newer captures.
