@@ -14,3 +14,9 @@ The Codex entries preserve game PNGs. The Claude Code entries preserve the PNG o
 | Elio | [Create](poses/creator-male.png) | [Left](poses/manny-side.png) | [Rear](poses/manny-back.png) |
 
 Use the shoulder slope, hand height and shoe contact to review the A-pose. The [portrait sheet](poses/portraits.png) predates the head restoration. These are Daybloom renders of the fitted residents. See the [fitting guide](../../../docs/Characters.md) for the source models.
+
+## Restored faces
+
+**Dec 27 · 05:51 · Codex · `f5a31d3`**
+
+In the [Live close-up](faces/resident-heads.png), Flor's bob and Elio's fringe follow the original skinned heads. Match the hairline and jaw across Create, the portrait and Live. Hair color should leave the painted facial features intact.
