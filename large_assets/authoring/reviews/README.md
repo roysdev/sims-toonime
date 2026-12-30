@@ -40,3 +40,20 @@ Compare [full walls](walls/wall-joints.png) and the [cutaway](walls/wall-joints-
 Compare the [old overhead view](camera/before-overhead.png) with [the transition](camera/overhead-turn.jpg) and [the settled plan](camera/overhead.jpg). Press **T**, orbit, then press **T** again. The plan should turn without tilting, then return to the previous angle.
 
 The [earlier action menu](camera/before-actions.jpg), [Go here](camera/go-here.jpg) and [Controls](camera/controls.png) show the interface from this period. Keep the ground clear in Live when choosing a destination. Build retains its placement preview. Test held right-drag and wheel zoom in both modes.
+
+## Painted materials
+
+**Dec 27 · 10:07 · Claude Code · `568bcae`**
+
+The first pass added physical surface detail. The review rejected fine grain at playing distance. The final pass kept normal, roughness and metalness data and redrew the color shapes. Compare the same views across passes.
+
+| Stage | Interior | Roof | Noon | Other views |
+| --- | --- | --- | --- | --- |
+| Before textures | [Room](surfaces/baseline-interior.jpg) | [Roof](surfaces/baseline-roof.jpg) | [Yard](surfaces/baseline-noon.jpg) | [First maps](surfaces/early-maps-1.jpg) · [More maps](surfaces/early-maps-2.jpg) |
+| Detailed | [Room](surfaces/detailed-interior.jpg) | [Roof](surfaces/detailed-roof.jpg) | [Yard](surfaces/detailed-noon.jpg) | [Garden](surfaces/detailed-garden.jpg) · [First comparison](surfaces/first-pass.jpg) · [Blend options](material-blends.jpg) |
+| Painted | [Room](surfaces/painted-interior.jpg) | [Roof](surfaces/painted-roof.jpg) | [Yard](surfaces/painted-noon.jpg) | [Turf](surfaces/turf.png) · [House](surfaces/painted-house.jpg) · [Other scenes](surfaces/painted-scenes.jpg) |
+| Simplified | [Room](surfaces/simplified-interior.jpg) | [Roof](surfaces/simplified-roof.jpg) | [Yard](surfaces/simplified-noon.jpg) | [Garden](surfaces/simplified-garden.jpg) · [Overhead](surfaces/simplified-overhead-turn.jpg) · [Final scenes](surfaces/final-scenes.jpg) |
+
+For shading, compare [lighting](surfaces/lighting.jpg), [furniture and grounds](surfaces/furniture-and-grounds.jpg), [highlights](surfaces/highlights-1.jpg), [additional views](surfaces/highlights-2.jpg) and [relief](surfaces/relief.jpg). The sample boards show [early maps](surfaces/samples-materials.jpg), [missing maps](surfaces/samples-materials-missing.png) and [simplified maps](surfaces/simplified-materials.jpg).
+
+Use the [painted comparison](painted-materials.jpg) and [sample sheet](toon-samples.jpg) for style. Edit the [production maps](../../materials) using the [material guide](../../../docs/Materials.md).
