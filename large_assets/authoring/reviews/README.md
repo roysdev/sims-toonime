@@ -1,0 +1,16 @@
+# Daybloom visual reviews
+
+These images record what each team saw while making a decision. Dates are chat start times in Pacific time in December 2026. Commit IDs locate the related implementation. Some views show experiments that never shipped. Use a fresh [installed playthrough](../../../docs/Verification.md) to check a new build.
+
+The Codex entries preserve game PNGs. The Claude Code entries preserve the PNG or JPEG bytes returned by the image reader. A JPEG preview cannot recover the full source PNG. The installer skips this folder.
+
+## A-pose and portraits
+
+**Dec 27 · 03:54 · Codex · `629063b`**
+
+| Resident | Front | Side | Back |
+| --- | --- | --- | --- |
+| Flor | [Create](poses/creator.png) | [Left](poses/quinn-side.png) | [Rear](poses/quinn-back.png) |
+| Elio | [Create](poses/creator-male.png) | [Left](poses/manny-side.png) | [Rear](poses/manny-back.png) |
+
+Use the shoulder slope, hand height and shoe contact to review the A-pose. The [portrait sheet](poses/portraits.png) predates the head restoration. These are Daybloom renders of the fitted residents. See the [fitting guide](../../../docs/Characters.md) for the source models.
