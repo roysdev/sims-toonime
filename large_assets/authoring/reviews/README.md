@@ -20,3 +20,9 @@ Use the shoulder slope, hand height and shoe contact to review the A-pose. The [
 **Dec 27 · 05:51 · Codex · `f5a31d3`**
 
 In the [Live close-up](faces/resident-heads.png), Flor's bob and Elio's fringe follow the original skinned heads. Match the hairline and jaw across Create, the portrait and Live. Hair color should leave the painted facial features intact.
+
+## Build catalog and diagonals
+
+**Dec 27 · 05:57 · Codex · `1721d65`**
+
+Compare the [approved study](../../concepts/BuildModeConcept.png) with [placement](build-mode/placement.png). The white toolbar leaves the house visible, and mint marks the chosen item. In the [diagonal wall view](build-mode/diagonal.png), the wall follows a 45° line between grid corners. **G** changes line visibility. **F5** changes the furniture step.
