@@ -26,3 +26,9 @@ In the [Live close-up](faces/resident-heads.png), Flor's bob and Elio's fringe f
 **Dec 27 · 05:57 · Codex · `1721d65`**
 
 Compare the [approved study](../../concepts/BuildModeConcept.png) with [placement](build-mode/placement.png). The white toolbar leaves the house visible, and mint marks the chosen item. In the [diagonal wall view](build-mode/diagonal.png), the wall follows a 45° line between grid corners. **G** changes line visibility. **F5** changes the furniture step.
+
+## Wall joints
+
+**Dec 27 · 09:51 · Codex · `c90c48c`**
+
+Compare [full walls](walls/wall-joints.png) and the [cutaway](walls/wall-joints-cutaway.png) at the three-way junction. The trim should meet on both levels. Try a window and a door in the first metre beside the junction. Keep the shared outside corner and the square jamb.
